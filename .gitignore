@@ -1,0 +1,11 @@
+target/
+dist/
+bin/
+.venv/
+__pycache__/
+*.log
+.env
+Audio/
+lib/
+*.part
+runtime/
