@@ -97,34 +97,57 @@ def transcode(inputs, out, codec, stop):
                 err.seek(0)
                 raise ValueError('FFmpeg - '+err.read().decode(errors='replace')[-350:])
 
-def transcript(src, tmp, lang, report, stop):
+MODELS={'Tiny':'Быстрая проверка · 78 МБ','Base':'Баланс скорости и точности · 148 МБ','Small':'Больше деталей, медленнее · 488 МБ'}
+
+def russian(text,report,stop):
+    from ctranslate2 import Translator
+    from sentencepiece import SentencePieceProcessor
+    folder=BIN/'translate-en_ru-1_9'
+    tok=SentencePieceProcessor(model_file=str(folder/'sentencepiece.model'))
+    translator=Translator(str(folder/'model'),device='cpu',compute_type='int8',intra_threads=min(4,os.cpu_count() or 2))
+    sentences=re.split(r'(?<=[.!?])\s+', ' '.join(text.split()))
+    chunks=[]
+    for sentence in sentences:
+        tokens=tok.encode(sentence,out_type=str)
+        chunks.extend(tokens[i:i+180] for i in range(0,len(tokens),180))
+    result=[]
+    for i in range(0,len(chunks),6):
+        if stop.is_set():raise InterruptedError()
+        report('Перевод на русский',int(100*i/len(chunks)))
+        batch=translator.translate_batch(chunks[i:i+6],beam_size=3,max_decoding_length=320)
+        result.extend(tok.decode(item.hypotheses[0]).strip() for item in batch)
+    if not any(result):raise ValueError('Модель вернула пустой перевод.')
+    return '\n'.join(result)+'\n'
+
+def transcript(src, tmp, lang, report, stop, model_name='Base'):
+    if model_name not in MODELS:raise ValueError('Неизвестная модель Whisper.')
     import numpy as np
     from pywhispercpp.model import Model
     pcm=tmp/'voice.pcm'
     transcode([src],pcm,None,stop)
-    model=Model(str(BIN/'ggml-base.bin'),n_threads=min(6,os.cpu_count() or 2),print_progress=False,print_realtime=False,translate=False,language=lang)
+    model=Model(str(BIN/f'ggml-{model_name.lower()}.bin'),n_threads=min(6,os.cpu_count() or 2),print_progress=False,print_realtime=False,translate=False,language=lang)
     lines=[]
     with pcm.open('rb') as f:
         while buf:=f.read(32000*300):
             if stop.is_set(): raise InterruptedError()
             segments=model.transcribe(np.frombuffer(buf,dtype='<i2').astype('float32')/32768,abort_callback=stop.is_set)
             lines.extend(s.text.strip() for s in segments if s.text.strip())
-            report('Распознавание речи',int(f.tell()*100/pcm.stat().st_size))
+            report('Whisper '+model_name,int(f.tell()*100/pcm.stat().st_size))
     if stop.is_set(): raise InterruptedError()
     if not lines: raise ValueError('Не удалось распознать речь.')
     return '\n'.join(lines)+'\n'
 
-def export(folder,info,tracks,local,ext,extra,txt,lang,proxy,report,stop):
+def export(folder,info,tracks,local,ext,extra,txt,lang,proxy,report,stop,model_name='Base',translate_ru=False):
     folder.mkdir(exist_ok=True,parents=True)
     name=local.stem if local else sanitize_filename(info['title'],restricted=False)+' ['+info['id']+']'
     name=re.sub(r'[<>:"/\\|?*\x00-\x1f]','_',name)[:105].strip(' .') or 'Media'
     done=[]
-    def publish(path):
-        dest=folder/(name+path.suffix)
+    def publish(path,tag=""):
+        dest=folder/(name+tag+path.suffix)
         n=1
         while dest.exists():
             n+=1
-            dest=folder/f'{name} ({n}){path.suffix}'
+            dest=folder/f'{name} ({n}){tag}{path.suffix}'
         if stop.is_set(): raise InterruptedError()
         path.rename(dest)
         done.append(dest)
@@ -163,9 +186,18 @@ def export(folder,info,tracks,local,ext,extra,txt,lang,proxy,report,stop):
             report('Подготовка звука для Whisper',-1)
             out=tmp/'speech.txt'
             try:
-                out.write_text(transcript(sources[-1],tmp,lang,report,stop),encoding='utf-8-sig')
+                text=transcript(sources[-1],tmp,lang,report,stop,model_name)
+                out.write_text(text,encoding='utf-8-sig')
                 publish(out)
             except Exception as e:
                 if done and not stop.is_set(): raise ValueError('Медиа сохранено. Ошибка TXT - '+str(e))
                 raise
+            if translate_ru and lang=='en':
+                try:
+                    report('Подготовка перевода',-1)
+                    out.write_text(russian(text,report,stop),encoding='utf-8-sig')
+                    publish(out,'.ru')
+                except Exception as e:
+                    if stop.is_set():raise
+                    raise ValueError('Исходный TXT сохранён. Не удалось перевести - '+str(e))
     return done
