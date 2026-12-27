@@ -4,6 +4,7 @@ from PyInstaller.utils.hooks import copy_metadata
 
 datas = [('bin', 'bin')]
 binaries = [('.venv/Lib/site-packages/*.dll', '.')]
+binaries += [('.venv/Lib/site-packages/ctranslate2/*.dll', 'ctranslate2')]
 hiddenimports = []
 datas += copy_metadata('pywhispercpp')
 tmp_ret = collect_all('yt_dlp_ejs')

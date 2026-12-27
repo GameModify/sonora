@@ -114,48 +114,75 @@ class Drop(QComboBox):
         p.setPen(QPen(QColor('#536977'),1.7,Qt.SolidLine,Qt.RoundCap))
         p.drawLine(x-4,y-2,x,y+2);p.drawLine(x,y+2,x+4,y-2)
     def mousePressEvent(self,e):
-        if e.button()==Qt.LeftButton:self.showPopup()
+        if e.button()==Qt.LeftButton:
+            if self.opened():self.hidePopup()
+            else:self.showPopup()
+            e.accept()
+    def mouseReleaseEvent(self,e):e.accept()
     def wheelEvent(self,e):e.ignore()
+    def opened(self):
+        return bool(self.popup and not self.popup.isHidden())
+    def keyPressEvent(self,e):
+        if e.key() in (Qt.Key_Return,Qt.Key_Enter,Qt.Key_Space,Qt.Key_F4):
+            self.showPopup();return
+        super().keyPressEvent(e)
     def showPopup(self):
-        if not self.count():return
-        if self.popup and self.popup.isVisible():return
+        if not self.count() or self.opened():return
+        host=self.window()
         if not self.popup:
-            w=self.popup=QListWidget(self.window())
-            w.setWindowFlags(Qt.Popup|Qt.FramelessWindowHint|Qt.NoDropShadowWindowHint)
+            # A child overlay does not grab the mouse or create a nested popup window.
+            w=self.popup=QListWidget(host)
             w.setItemDelegate(Option(w));w.setMouseTracking(True)
             w.setStyleSheet('QListWidget{font:10.5pt Segoe UI;background:white;border:1px solid #bacbd3;border-radius:10px;padding:4px;outline:none;}')
             w.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff);w.setCursor(Qt.PointingHandCursor)
             w.itemClicked.connect(self.choose);w.itemActivated.connect(self.choose)
-            w.installEventFilter(self)
+            self.fade=QGraphicsOpacityEffect(w);w.setGraphicsEffect(self.fade)
+            self.anim=QParallelAnimationGroup(w)
+            self.motion=QPropertyAnimation(w,b'pos');self.alpha=QPropertyAnimation(self.fade,b'opacity')
+            for anim in (self.motion,self.alpha):
+                anim.setDuration(145);anim.setEasingCurve(QEasingCurve.OutCubic);self.anim.addAnimation(anim)
         w=self.popup;w.clear()
         for i in range(self.count()):
             it=QListWidgetItem(self.itemText(i));it.setSizeHint(QSize(0,35));it.setToolTip(it.text());w.addItem(it)
-        w.setCurrentRow(self.currentIndex());w.setFocusPolicy(Qt.StrongFocus)
-        point=self.mapToGlobal(QPoint(0,self.height()+5))
-        area=self.screen().availableGeometry()
+        w.setCurrentRow(self.currentIndex())
+        top=self.mapTo(host,QPoint())
+        below=host.height()-top.y()-self.height()-10
+        above=top.y()-10
         height=35*min(6,self.count())+12
-        up=point.y()+height>area.bottom()
-        if up:point.setY(self.mapToGlobal(QPoint()).y()-height-5)
+        up=height>below and above>below
+        height=min(height,max(above,below))
+        point=top+QPoint(0,-height-5 if up else self.height()+5)
         w.resize(self.width(),height);w.move(point)
-        from PySide6.QtGui import QRegion
-        edge=QPainterPath();edge.addRoundedRect(QRectF(w.rect()),10,10)
-        w.setMask(QRegion(edge.toFillPolygon().toPolygon()))
-        w.setWindowOpacity(0.01);w.show();w.setFocus();w.scrollToItem(w.currentItem())
-        self.anim=QParallelAnimationGroup(self)
-        for k,a,b in [(b'pos',point+QPoint(0,5 if up else -5),point),(b'windowOpacity',.01,1.)]:
-            anim=QPropertyAnimation(w,k);anim.setDuration(160);anim.setStartValue(a);anim.setEndValue(b);anim.setEasingCurve(QEasingCurve.OutCubic);self.anim.addAnimation(anim)
-        self.anim.start(QParallelAnimationGroup.DeleteWhenStopped)
+        self.motion.setStartValue(point+QPoint(0,4 if up else -4));self.motion.setEndValue(point)
+        self.alpha.setStartValue(.08);self.alpha.setEndValue(1.)
+        w.show();w.raise_();w.setFocus();w.scrollToItem(w.currentItem())
+        self.anim.start();QApplication.instance().installEventFilter(self);self.update()
     def choose(self,item):
-        if self.popup.isVisible():
-            i=self.popup.row(item);self.hidePopup();self.setCurrentIndex(i);self.activated.emit(i)
+        if self.opened() and item:
+            i=self.popup.row(item);self.hidePopup();self.setFocus();self.setCurrentIndex(i);self.activated.emit(i)
     def hidePopup(self):
-        if getattr(self,'popup',None):self.popup.hide()
+        if getattr(self,'popup',None):
+            QApplication.instance().removeEventFilter(self)
+            self.anim.stop();self.popup.hide()
         self.update()
     def eventFilter(self,obj,e):
-        if obj is getattr(self,'popup',None) and e.type()==QEvent.KeyPress:
-            if e.key()==Qt.Key_Escape:self.hidePopup();return True
-            if e.key() in (Qt.Key_Return,Qt.Key_Enter,Qt.Key_Space):self.choose(obj.currentItem());return True
-        return super().eventFilter(obj,e)
+        w=getattr(self,'popup',None)
+        if not w:return False
+        t=e.type()
+        if t==QEvent.MouseButtonPress:
+            if obj is not self and obj is not w and not (isinstance(obj,QWidget) and w.isAncestorOf(obj)):
+                self.hidePopup()
+                # The original click must still reach the new field or button.
+        elif t==QEvent.NonClientAreaMouseButtonPress or (obj is self.window() and t in (QEvent.WindowDeactivate,QEvent.Resize,QEvent.Close,QEvent.Hide)):
+            self.hidePopup()
+        elif t==QEvent.KeyPress:
+            if e.key() in (Qt.Key_Escape,Qt.Key_F4):
+                self.hidePopup();self.setFocus();return True
+            if e.key() in (Qt.Key_Tab,Qt.Key_Backtab):
+                self.hidePopup();self.setFocus();self.focusNextPrevChild(e.key()==Qt.Key_Tab);return True
+            if e.key() in (Qt.Key_Return,Qt.Key_Enter,Qt.Key_Space):
+                self.choose(w.currentItem());return True
+        return False
 
 def logo():
     pix=QPixmap(256,256); pix.fill(Qt.transparent)
@@ -196,12 +223,17 @@ class Window(QWidget):
         self.settings=QSettings('Sonora','Desktop')
         self.info=self.local=self.job=None
         self.proxy=''
-        root=QVBoxLayout(self);root.setContentsMargins(26,18,26,20);root.setSpacing(14)
+        self.model_name=self.settings.value('whisperModel','Base')
+        if self.model_name not in m.MODELS:self.model_name='Base'
+        self.translate_ru=False
+        root=QVBoxLayout(self);root.setContentsMargins(18,16,18,18);root.setSpacing(14)
         mark=QLabel();mark.setPixmap(logo().scaled(36,36,Qt.KeepAspectRatio,Qt.SmoothTransformation))
         self.net=btn('Сеть · Windows',self.network);self.net.setIcon(symbol('net'))
-        row(root,mark,label('Sonora','brand'),None,self.net)
+        self.speech=btn('Whisper · '+self.model_name,self.speech_settings);self.speech.setIcon(symbol('sound'))
+        self.speech.setToolTip('Модель распознавания и перевод текста')
+        row(root,mark,label('Sonora','brand'),None,self.speech,self.net)
         self.sheet=QFrame();self.sheet.setObjectName('sheet');root.addWidget(self.sheet)
-        box=QVBoxLayout(self.sheet);box.setContentsMargins(22,20,22,18);box.setSpacing(10)
+        box=QVBoxLayout(self.sheet);box.setContentsMargins(16,18,16,16);box.setSpacing(10)
         self.link=QLineEdit();self.link.setClearButtonEnabled(True);self.link.setPlaceholderText('Ссылка на YouTube или запись Twitch')
         self.fetch=btn('Получить',self.inspect)
         self.file=btn('Из файла',self.browse);self.file.setIcon(symbol('folder','#087567'));self.file.setObjectName('file')
@@ -225,7 +257,8 @@ class Window(QWidget):
         self.extra=Toggle('Отдельное аудио');self.audio=combo(m.AUDIO);self.audio.setCurrentIndex(1)
         self.txt=Toggle('Текст в TXT');self.lang=combo(m.LANG)
         self.language=label('Язык речи','head')
-        self.lang.setToolTip('Выберите язык, на котором говорят в записи. Перевод не выполняется.')
+        self.lang.setToolTip('Язык исходной речи. Перевод включается отдельно в настройках Whisper.')
+        self.lang.currentTextChanged.connect(self.language_changed)
         row(box,(self.extra,4),(self.audio,3),(self.txt,3),self.language,(self.lang,3))
         self.note=label('');self.note.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
         helpbtn=btn('Как работает TXT?',self.explain);helpbtn.setObjectName('help')
@@ -272,7 +305,7 @@ class Window(QWidget):
         self.extra.setVisible(video);self.audio.setVisible(video);self.audio.setEnabled(self.extra.isChecked())
         self.txt.setVisible(self.kind!=2);self.lang.setEnabled(self.kind==2 or self.txt.isChecked());self.language.setEnabled(self.lang.isEnabled())
         self.quality.setVisible(not self.local);self.qname.setVisible(not self.local)
-        self.note.setText('Whisper Base · Текст на языке записи, без перевода.' if self.lang.isEnabled() else ('Размер указан для загрузки. Видео сохраняется без перекодирования.' if video else 'MP3 - 192 кбит/с. Для исходного AAC выберите M4A.'))
+        self.note.setText(('Whisper '+self.model_name+(' · Английский TXT + русский перевод' if self.translate_ru else ' · Текст на языке записи, без перевода.')) if self.lang.isEnabled() else ('Размер указан для загрузки. Видео сохраняется без перекодирования.' if video else 'MP3 - 192 кбит/с. Для исходного AAC выберите M4A.'))
         self.go.setText('Сохранить' if self.local else 'Скачать')
         self.go.setEnabled(bool(self.local or self.quality.count()) and not self.job)
     def browse(self):
@@ -310,13 +343,41 @@ class Window(QWidget):
             for j,h in enumerate([8,18,11,30,18,38,12,26,8,47,19,32,8,17,29,17,9]):
                 p.drawLine(24+j*15,81-h,24+j*15,81+h)
         p.end();pix.setDevicePixelRatio(2);self.poster.setPixmap(pix)
+    def language_changed(self):
+        if self.lang.currentText()!='Английский':self.translate_ru=False
+        self.update_ui()
+    def speech_settings(self):
+        d=QDialog(self);d.setWindowTitle('Распознавание и перевод');d.setFixedWidth(500)
+        v=QVBoxLayout(d);v.setContentsMargins(21,20,21,19);v.setSpacing(12)
+        v.addWidget(label('Локальная модель Whisper','title'))
+        v.addWidget(label('Все три модели установлены. Выбор сохраняется.'))
+        group=QButtonGroup(d)
+        for i,(name,desc) in enumerate(m.MODELS.items()):
+            b=QPushButton(name+'     '+desc);b.setCheckable(True);b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet('QPushButton{text-align:left;padding-left:15px;} QPushButton:checked{background:#e2f4ee;color:#006654;border-color:#57ad99;}')
+            group.addButton(b,i);b.setChecked(name==self.model_name);v.addWidget(b)
+        v.addSpacing(6)
+        trans=Toggle('Переводить английскую речь на русский')
+        trans.setChecked(self.translate_ru);v.addWidget(trans)
+        desc=label('Включает английский язык речи и экспорт TXT. Рядом с оригиналом сохранится перевод .ru.txt. При смене языка или перезапуске перевод отключится.')
+        desc.setWordWrap(True);v.addWidget(desc)
+        def apply():
+            self.model_name=list(m.MODELS)[group.checkedId()]
+            self.settings.setValue('whisperModel',self.model_name)
+            self.translate_ru=trans.isChecked()
+            if self.translate_ru:
+                self.lang.setCurrentText('Английский')
+                self.txt.setChecked(True)
+            self.speech.setText('Whisper · '+self.model_name)
+            self.update_ui();d.accept()
+        row(v,None,btn('Отмена',d.reject),btn('Применить',apply));d.exec()
     def explain(self):
         d=QDialog(self);d.setWindowTitle('Как работает TXT');d.setFixedWidth(488)
         v=QVBoxLayout(d);v.setContentsMargins(24,22,24,20);v.setSpacing(12)
         for h,t in [
-            ('Распознавание на компьютере','Sonora извлекает звук, делит его на отрезки до пяти минут и обрабатывает их встроенной моделью Whisper Base. Аудио для распознавания остаётся на компьютере.'),
+            ('Распознавание на компьютере','Sonora извлекает звук, делит его на отрезки до пяти минут и обрабатывает их выбранной моделью Whisper. Аудио для распознавания остаётся на компьютере.'),
             ('Язык речи','Укажите язык, на котором говорят. Для английского видео выбирайте «Английский». В режиме «Авто» модель сама определяет язык. Ошибочный выбор может вызвать повторы и выдуманные слова.'),
-            ('Что будет в файле','В папке сохранения появится TXT с речью на исходном языке без перевода и таймкодов. Проверьте имена и числа. Музыка, шум и одновременная речь снижают точность.')]:
+            ('Что будет в файле','TXT содержит речь на исходном языке без таймкодов. В настройках Whisper можно добавить отдельный русский перевод английской речи. Обе модели работают локально и могут ошибаться. Проверьте имена, числа и термины.')]:
             v.addWidget(label(h,'title'));w=label(t);w.setWordWrap(True);v.addWidget(w)
         row(v,None,btn('Понятно',d.accept));d.exec()
     def network(self):
@@ -365,11 +426,11 @@ class Window(QWidget):
     def start(self):
         args=(Path(self.folder.text()),self.info,self.tracks[self.quality.currentIndex()] if self.tracks else [],self.local,self.form.currentText(),self.audio.currentText() if self.kind==0 and self.extra.isChecked() else None,self.txt.isChecked(),m.LANG[self.lang.currentText()],self.proxy)
         self.settings.setValue('folder',self.folder.text())
-        self.run(lambda report,stop:m.export(*args,report,stop),'Подготовка…')
+        self.run(lambda report,stop:m.export(*args,report,stop,self.model_name,self.translate_ru),'Подготовка…')
     def run(self,fn,msg):
         if self.job:return
         self.job=Job(fn);self.job.progress.connect(self.progress);self.job.finished.connect(self.finish)
-        self.sheet.setEnabled(False);self.net.setEnabled(False);self.go.hide();self.cancel.show();self.cancel.setEnabled(True)
+        self.sheet.setEnabled(False);self.net.setEnabled(False);self.speech.setEnabled(False);self.go.hide();self.cancel.show();self.cancel.setEnabled(True)
         self.progress(msg,-1);self.job.start()
     def progress(self,s,n):
         self.status.setText(s);self.bar.setRange(0,0 if n<0 else 100);self.bar.setValue(max(0,n))
@@ -377,7 +438,7 @@ class Window(QWidget):
         self.job.stop.set();self.cancel.setEnabled(False);self.status.setText('Останавливаю…')
     def finish(self):
         job=self.job;self.job=None
-        self.sheet.setEnabled(True);self.net.setEnabled(True);self.cancel.hide();self.go.show()
+        self.sheet.setEnabled(True);self.net.setEnabled(True);self.speech.setEnabled(True);self.cancel.hide();self.go.show()
         if job.stop.is_set():self.progress('Остановлено',0)
         elif job.error:
             self.progress('Не удалось завершить операцию',0)
@@ -388,7 +449,7 @@ class Window(QWidget):
             self.present()
             self.refresh();self.progress('Выберите параметры загрузки',0)
         else:
-            self.progress('Сохранено   ·   '+' + '.join(p.suffix[1:].upper() for p in job.result),100)
+            self.progress('Сохранено   ·   '+' + '.join('RU.TXT' if p.name.endswith('.ru.txt') else p.suffix[1:].upper() for p in job.result),100)
         self.update_ui();job.deleteLater()
     def closeEvent(self,e):
         if self.job:
