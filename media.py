@@ -8,7 +8,7 @@ from yt_dlp.utils import sanitize_filename
 BIN = Path(__file__).resolve().parent / 'bin'
 AUDIO = ['M4A','MP3','Opus','WAV','FLAC']
 VIDEO = ['MP4','MKV']
-LANG = {'Авто':'auto','Русский':'ru','English':'en','Українська':'uk'}
+LANG = {'Авто':'auto','Русский':'ru','Английский':'en','Украинский':'uk'}
 
 def no_external(*args, **kwargs):
     raise RuntimeError('Этот поток требует внешнего загрузчика. Выберите другое качество.')
@@ -25,7 +25,22 @@ def inspect_url(url, proxy):
         i = y.extract_info(url, download=False)
     if i.get('is_live') or i.get('entries') is not None or not i.get('formats'):
         raise ValueError('Выберите отдельное видео или завершённую запись.')
-    return i
+    with engine(proxy) as y:
+        # Reuse the same proxy policy as the media requests. A missing image is harmless.
+        thumbs=[t for t in i.get('thumbnails',[]) if t.get('url') and t.get('width',0) and 320<=t['width']<=960]
+        urls=[t['url'] for t in reversed(thumbs)]+[i.get('thumbnail')]
+        for src in list(dict.fromkeys(urls))[:3]:
+            if not src or not src.startswith('https://'):continue
+            try:
+                from yt_dlp.networking import Request
+                with y.urlopen(Request(src, extensions={'timeout':4})) as response:
+                    data=response.read(4*1024*1024+1)
+                if 1000<len(data)<=4*1024*1024:
+                    i['_poster']=data
+                    break
+            except Exception:
+                continue
+        return i
 
 def engine(proxy, hook=None):
     if proxy and (urlsplit(proxy).scheme not in ['http','https','socks5','socks5h'] or not urlsplit(proxy).hostname or not urlsplit(proxy).port):
@@ -87,7 +102,7 @@ def transcript(src, tmp, lang, report, stop):
     from pywhispercpp.model import Model
     pcm=tmp/'voice.pcm'
     transcode([src],pcm,None,stop)
-    model=Model(str(BIN/'ggml-base.bin'),n_threads=min(6,os.cpu_count() or 2),print_progress=False,print_realtime=False,language=lang)
+    model=Model(str(BIN/'ggml-base.bin'),n_threads=min(6,os.cpu_count() or 2),print_progress=False,print_realtime=False,translate=False,language=lang)
     lines=[]
     with pcm.open('rb') as f:
         while buf:=f.read(32000*300):
