@@ -4,6 +4,13 @@ Sonora сохраняет видео и аудио из доступных за�
 
 **[Скачать для Windows x64](https://github.com/GameModify/sonora/releases/latest/download/Sonora-2.0.0-windows-x64.zip)** · [Релизы](https://github.com/GameModify/sonora/releases) · [Сборка из исходников](BUILD.md) · [Код приложения](src) · [Тесты экспорта](src/engine/tests.rs)
 
+<p align="center">
+    <a href="https://learn.microsoft.com/windows/"><img alt="Windows x64" src="docs/badges/windows.svg" /></a>
+    <a href="https://www.rust-lang.org/"><img alt="Rust 2021" src="docs/badges/rust.svg" /></a>
+    <a href="https://ffmpeg.org/"><img alt="FFmpeg Аудио и видео" src="docs/badges/ffmpeg.svg" /></a>
+    <a href="https://github.com/ggml-org/whisper.cpp"><img alt="whisper.cpp Локально" src="docs/badges/whisper.svg" /></a>
+</p>
+
 ![Окно Sonora с полем имени файла и выбором формата](interface.png)
 
 ## Запуск

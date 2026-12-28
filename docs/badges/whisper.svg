@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="188" height="24" role="img" aria-label="whisper.cpp Локально">
+  <title>whisper.cpp Локально</title>
+  <rect width="109" height="24" fill="#222b36"/>
+  <rect x="109" width="79" height="24" fill="#087763"/>
+  <g transform="translate(7 4)"><path stroke="#64e3c2" stroke-width="1.7" stroke-linecap="round" d="M2 7v2m3-5v8M8 1v14m3-10v6m3-4v2"/></g>
+  <g fill="#fff" font-family="Verdana, DejaVu Sans, sans-serif" font-size="12">
+    <text x="29" y="16">whisper.cpp</text>
+    <text x="148.5" y="16" text-anchor="middle">Локально</text>
+  </g>
+</svg>

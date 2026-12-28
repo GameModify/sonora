@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="190" height="24" role="img" aria-label="FFmpeg Аудио и видео">
+  <title>FFmpeg Аудио и видео</title>
+  <rect width="85" height="24" fill="#222b36"/>
+  <rect x="85" width="105" height="24" fill="#387535"/>
+  <g transform="translate(7 4)"><path fill="none" stroke="#85db76" stroke-width="1.5" d="M1 2h14v12H1zM4 2v12m8-12v12M1 6h3m8 0h3M1 10h3m8 0h3"/><path fill="#85db76" d="M6 5v6l4.8-3z"/></g>
+  <g fill="#fff" font-family="Verdana, DejaVu Sans, sans-serif" font-size="12">
+    <text x="29" y="16">FFmpeg</text>
+    <text x="137.5" y="16" text-anchor="middle">Аудио и видео</text>
+  </g>
+</svg>
