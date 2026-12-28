@@ -1,0 +1,24 @@
+[package]
+name = "sonora"
+version = "2.0.0"
+edition = "2021"
+build = "build.rs"
+[[bin]]
+name = "Sonora"
+path = "src/main.rs"
+[dependencies]
+eframe = {version="0.31.1", default-features=false, features=["glow","default_fonts"]}
+pyo3={version="0.23.5",features=["auto-initialize","anyhow"]}
+anyhow="1"
+serde_json="1"
+image={version="0.25",default-features=false,features=["ico","png","jpeg","webp"]}
+rfd="0.15"
+tempfile="3"
+url="2"
+winreg="0.55"
+[build-dependencies]
+winres="0.1"
+[profile.release]
+opt-level=2
+codegen-units=32
+strip=true
