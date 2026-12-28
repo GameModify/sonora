@@ -72,6 +72,24 @@ fn engine<'a>(py: Python<'a>, proxy: &str, hook: Option<Hook>) -> Result<Bound<'
         .getattr("YoutubeDL")?
         .call1((options,))?)
 }
+/// Exercise the same transport and certificate verification used for media.
+pub fn check_proxy(proxy: &str) -> Result<()> {
+    probe(proxy, "https://www.youtube.com/generate_204", 204)
+}
+fn probe(proxy: &str, endpoint: &str, expected: u16) -> Result<()> {
+    ensure!(!proxy.is_empty(), "Не выбран прокси");
+    Python::with_gil(|py| {
+        let downloader = engine(py, proxy, None)?;
+        downloader
+            .getattr("params")?
+            .set_item("socket_timeout", 6)?;
+        let response = downloader.call_method1("urlopen", (endpoint,))?;
+        let status = response.getattr("status")?.extract::<u16>()?;
+        response.call_method0("close")?;
+        ensure!(status == expected, "Неожиданный ответ");
+        Ok(())
+    })
+}
 fn text(record: &Bound<PyAny>, key: &str) -> String {
     record
         .get_item(key)
@@ -177,7 +195,7 @@ pub fn inspect(source_url: &str, proxy: &str) -> Result<Arc<Info>> {
         let title = text(&info, "title");
         let seconds = number(&info, "duration") as u64;
         let by = format!(
-            "{}   ·   {}:{:02}:{:02}   ·   {}",
+            "{}   {}:{:02}:{:02}   {}",
             text(&info, "uploader"),
             seconds / 3600,
             seconds / 60 % 60,
@@ -208,7 +226,7 @@ pub fn inspect(source_url: &str, proxy: &str) -> Result<Arc<Info>> {
             let fps = number(&format, "fps").round() as u32;
             let label = if height > 0 && video_codec != "none" {
                 format!(
-                    "{height}p  ·  {fps} fps  ·  {}",
+                    "{height}p, {fps} fps, {}",
                     video_codec
                         .split('.')
                         .next()
@@ -220,7 +238,7 @@ pub fn inspect(source_url: &str, proxy: &str) -> Result<Arc<Info>> {
                 )
             } else if height == 0 && video_codec == "none" && audio != "none" {
                 format!(
-                    "{}  ·  {:.0} кбит/с  {} {}",
+                    "{}, {:.0} кбит/с  {} {}",
                     if audio.starts_with("mp4a") {
                         "AAC"
                     } else {
@@ -321,4 +339,49 @@ pub(super) fn download_tracks(
     }
 
     Ok((inputs, codec))
+}
+
+#[cfg(test)]
+mod proxy_tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+        time::Duration,
+    };
+    #[test]
+    #[ignore = "requires bundled yt-dlp"]
+    fn uses_supplied_proxy_and_rejects_failed_auth() {
+        for status in ["204 No Content", "407 Proxy Authentication Required"] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let worker = thread::spawn(move || {
+                let started = Instant::now();
+                loop {
+                    if let Ok((mut stream, _)) = listener.accept() {
+                        stream.set_nonblocking(false).unwrap();
+                        stream
+                            .set_read_timeout(Some(Duration::from_secs(3)))
+                            .unwrap();
+                        let mut data = [0; 4096];
+                        let count = stream.read(&mut data).unwrap();
+                        assert!(data[..count].starts_with(b"GET http://sonora.invalid/"));
+                        write!(
+                            stream,
+                            "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        )
+                        .unwrap();
+                        return;
+                    }
+                    assert!(started.elapsed() < Duration::from_secs(10));
+                    thread::sleep(Duration::from_millis(10));
+                }
+            });
+            let result = probe(&format!("http://{address}"), "http://sonora.invalid/", 204);
+            assert_eq!(result.is_ok(), status.starts_with("204"), "{result:?}");
+            worker.join().unwrap();
+        }
+    }
 }

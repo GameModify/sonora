@@ -6,11 +6,12 @@ mod recognition;
 mod runtime;
 #[cfg(test)]
 mod tests;
+mod translation;
 use anyhow::{ensure, Context, Result};
-pub use download::{inspect, Info};
-pub use filename::clean;
+pub use download::{check_proxy, inspect, Info};
+pub use filename::{available_stem, clean, extensions};
 use media::convert;
-use recognition::{speech, translate};
+use recognition::speech;
 use std::{
     fs,
     path::PathBuf,
@@ -19,6 +20,7 @@ use std::{
         Arc, Mutex,
     },
 };
+use translation::translate;
 fn home() -> PathBuf {
     std::env::current_exe()
         .unwrap()
@@ -39,11 +41,15 @@ pub const MODELS: [&str; 3] = ["Tiny", "Base", "Small"];
 pub const VIDEO: [&str; 2] = ["MP4", "MKV"];
 #[derive(Default, Clone)]
 pub struct State {
+    pub report: Option<Arc<dyn Fn(f32) + Send + Sync>>,
     pub stop: Arc<AtomicBool>,
     pub progress_state: Arc<Mutex<(String, f32)>>,
 }
 impl State {
     pub fn set(&self, message: impl Into<String>, progress: f32) {
+        if let Some(report) = &self.report {
+            report(progress);
+        }
         *self.progress_state.lock().unwrap() = (message.into(), progress);
     }
     fn check(&self) -> Result<()> {
@@ -51,7 +57,37 @@ impl State {
         Ok(())
     }
 }
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Device {
+    #[default]
+    Auto,
+    Cpu,
+    Gpu,
+}
+impl Device {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Авто",
+            Self::Cpu => "CPU",
+            Self::Gpu => "GPU",
+        }
+    }
+}
+#[derive(Default, Clone, Copy)]
+pub struct SpeechOptions {
+    pub device: Device,
+    pub timestamps: bool,
+    pub quality: bool,
+}
+pub fn glossary_path() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(home)
+        .join("Sonora")
+        .join("glossary.txt")
+}
 pub struct Task {
+    pub speech: SpeechOptions,
     pub info: Option<Arc<Info>>,
     pub parts: Vec<usize>,
     pub local: Option<PathBuf>,
@@ -81,39 +117,31 @@ pub fn export(task: Task, state: State) -> Result<Vec<PathBuf>> {
     ensure!(!inputs.is_empty(), "Нет доступной дорожки");
     let name = clean(&task.name);
     let mut results = vec![];
-    let mut suffixes = task.formats.clone();
-    if task.translate && task.lang == 2 && suffixes.iter().any(|suffix| suffix == "TXT") {
-        suffixes.push("ru.txt".into())
-    }
-    let base = (1..)
-        .map(|number| {
-            if number == 1 {
-                name.clone()
-            } else {
-                format!("{name} ({number})")
-            }
-        })
-        .find(|stem| {
-            suffixes.iter().all(|extension| {
-                !task
-                    .folder
-                    .join(format!("{stem}.{}", extension.to_lowercase()))
-                    .exists()
-            })
-        })
-        .unwrap();
-    let mut original = String::new();
-    for format in suffixes {
+    let suffixes = extensions(&task.formats, task.translate && task.lang == 2);
+    let base = available_stem(&task.folder, &name, &suffixes);
+    let mut original = Vec::new();
+    for extension in suffixes {
         state.check()?;
-        let extension = format.to_lowercase();
         let path = workspace.join(format!("result.{extension}"));
         if extension == "txt" {
             original = speech(inputs.last().unwrap(), workspace, &task, &state)?;
-            fs::write(&path, format!("\u{feff}{original}"))?
+            fs::write(
+                &path,
+                format!(
+                    "\u{feff}{}",
+                    recognition::render(&original, task.speech.timestamps)
+                ),
+            )?
         } else if extension == "ru.txt" {
-            fs::write(&path, format!("\u{feff}{}", translate(&original, &state)?))?
+            fs::write(
+                &path,
+                format!(
+                    "\u{feff}{}",
+                    translate(&original, &state, task.speech.timestamps)?
+                ),
+            )?
         } else {
-            state.set(format!("Сохранение · {format}"), -1.);
+            state.set(format!("Сохранение {}", extension.to_uppercase()), -1.);
             convert(
                 if matches!(extension.as_str(), "mp4" | "mkv") {
                     &inputs

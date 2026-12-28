@@ -8,6 +8,7 @@
 
 | Файл в bin | Источник |
 | --- | --- |
+| whisper/whisper-cli.exe и библиотеки | [whisper.cpp b5907](https://github.com/ggml-org/whisper.cpp/releases/tag/b5907). Скопируйте whisper-cli.exe, whisper.dll, ggml*.dll из Release в bin/whisper. В варианте CUDA 12.4 добавьте cublas64_12.dll, cublasLt64_12.dll и cudart64_12.dll из того же архива. |
 | ffmpeg.exe | [FFmpeg](https://ffmpeg.org/download.html), сборка с AAC, libopus и libmp3lame |
 | node.exe | [Node.js](https://nodejs.org/en/download), версия 24 |
 | ggml-tiny.bin, ggml-base.bin, ggml-small.bin | [Многоязычные модели Whisper](https://huggingface.co/ggerganov/whisper.cpp/tree/main) |

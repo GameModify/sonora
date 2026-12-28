@@ -7,6 +7,11 @@ $Python = (Resolve-Path -LiteralPath $Python).Path
 $pythonHome = Split-Path $Python
 $assets = (Resolve-Path -LiteralPath 'bin').Path
 $assetNames = @('ffmpeg.exe','node.exe','ggml-tiny.bin','ggml-base.bin','ggml-small.bin','translate-en_ru-1_9\model\model.bin','translate-en_ru-1_9\sentencepiece.model','translate-en_ru-1_9\model\config.json','translate-en_ru-1_9\model\shared_vocabulary.json','translate-en_ru-1_9\metadata.json','translate-en_ru-1_9\README.md')
+$assetNames += 'whisper\whisper-cli.exe','whisper\whisper.dll','whisper\ggml.dll','whisper\ggml-base.dll'
+$backends = Get-ChildItem -LiteralPath (Join-Path $assets 'whisper') -File |
+    Where-Object { $_.Name -match '^(ggml-cpu[^/]*|ggml-cuda|cublas(Lt)?64_\d+|cudart64_\d+)\.dll$' }
+if (!($backends.Name -like 'ggml-cpu*')) { throw 'Missing whisper.cpp CPU backend' }
+$assetNames += @($backends | ForEach-Object { Join-Path 'whisper' $_.Name })
 foreach ($asset in $assetNames) {
     if (!(Test-Path -LiteralPath (Join-Path $assets $asset))) { throw "Missing $asset" }
 }
@@ -32,6 +37,7 @@ foreach ($asset in $assetNames) {
 }
 $env:PYO3_PYTHON = $Python
 $env:SONORA_TEST_BIN = $assets
+$env:PYTHONPATH = "$runtime\packages"
 $env:PATH = "$install;$env:PATH"
 $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$PWD=/build" + [char]31 + "--remap-path-prefix=$env:USERPROFILE=/developer"
 cargo fmt --check
