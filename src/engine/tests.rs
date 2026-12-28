@@ -31,6 +31,7 @@ fn exports_requested_formats_without_overwriting() -> Result<()> {
         .status()?;
     ensure!(status.success(), "Fixture creation failed");
     let task = || Task {
+        speech: SpeechOptions::default(),
         info: None,
         parts: vec![],
         local: Some(clip.clone()),

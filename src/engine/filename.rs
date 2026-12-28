@@ -50,3 +50,41 @@ mod tests {
         assert_eq!(clean(" .. "), "Sonora");
     }
 }
+
+pub fn extensions(formats: &[String], translate: bool) -> Vec<String> {
+    let mut suffixes: Vec<String> = formats
+        .iter()
+        .map(|format| format.to_ascii_lowercase())
+        .collect();
+    if translate && suffixes.iter().any(|extension| extension == "txt") {
+        suffixes.push("ru.txt".into());
+    }
+    suffixes
+}
+pub fn available_stem(folder: &std::path::Path, stem: &str, suffixes: &[String]) -> String {
+    for number in 1_u64.. {
+        let candidate = if number == 1 {
+            stem.to_owned()
+        } else {
+            format!("{stem} ({number})")
+        };
+        if suffixes
+            .iter()
+            .all(|extension| !folder.join(format!("{candidate}.{extension}")).exists())
+        {
+            return candidate;
+        }
+    }
+    unreachable!("all file names are occupied")
+}
+#[test]
+fn translation_and_audio_share_collision_number() {
+    let directory = tempfile::tempdir().unwrap();
+    let suffixes = extensions(&["MP4".into(), "MP3".into(), "TXT".into()], true);
+    assert_eq!(suffixes, ["mp4", "mp3", "txt", "ru.txt"]);
+    std::fs::write(directory.path().join("dddd.ru.txt"), "original").unwrap();
+    assert_eq!(
+        available_stem(directory.path(), "dddd", &suffixes),
+        "dddd (2)"
+    );
+}

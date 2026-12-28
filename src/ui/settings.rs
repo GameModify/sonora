@@ -15,19 +15,25 @@ pub(super) fn store(key: &str, value: &str) {
         let _ = registry.set_value(key, &value);
     }
 }
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub(super) struct Network {
     pub(super) kind: usize,
     pub(super) server: String,
     pub(super) port: String,
     pub(super) user: String,
     pub(super) password: String,
+    pub(super) remember: bool,
 }
 impl Network {
     pub(super) fn value(&self) -> anyhow::Result<String> {
         if self.kind == 0 {
             return Ok(String::new());
         }
+        anyhow::ensure!(self.kind <= 3, "Неизвестный тип прокси");
+        anyhow::ensure!(
+            !self.user.is_empty() || self.password.is_empty(),
+            "Введите имя пользователя"
+        );
         let port = self.port.parse::<u16>()?;
         anyhow::ensure!(
             port > 0

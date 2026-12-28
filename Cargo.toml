@@ -7,7 +7,12 @@ build = "build.rs"
 name = "Sonora"
 path = "src/main.rs"
 [dependencies]
-eframe = {version="0.31.1", default-features=false, features=["glow","default_fonts"]}
+arboard={version="3",default-features=false}
+raw-window-handle="0.6"
+windows={version="0.58",features=["Win32_System_Com","Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_Foundation"]}
+regex="1"
+wgpu={version="24",default-features=false,features=["dx12"]}
+eframe = {version="0.31.1", default-features=false, features=["glow","wgpu","default_fonts"]}
 pyo3={version="0.23.5",features=["auto-initialize","anyhow"]}
 anyhow="1"
 serde_json="1"
@@ -16,6 +21,7 @@ rfd="0.15"
 tempfile="3"
 url="2"
 winreg="0.55"
+windows-sys={version="0.59",features=["Win32_Foundation","Win32_Security_Credentials"]}
 [build-dependencies]
 winres="0.1"
 [profile.release]

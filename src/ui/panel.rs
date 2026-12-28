@@ -1,6 +1,10 @@
 use super::*;
 impl App {
-    pub(super) fn panel(&mut self, ui: &mut Ui) -> (Vec<usize>, Vec<String>, String) {
+    pub(super) fn panel(
+        &mut self,
+        ui: &mut Ui,
+        frame: &eframe::Frame,
+    ) -> (Vec<usize>, Vec<String>, String) {
         let width = ui.available_width();
         ui.horizontal(|ui| {
             let response = edit(
@@ -19,6 +23,7 @@ impl App {
             }
             if button(ui, "Из файла…", 110., false).clicked() {
                 if let Some(path) = rfd::FileDialog::new()
+                    .set_parent(frame)
                     .add_filter(
                         "Аудио и видео",
                         &[
@@ -37,7 +42,7 @@ impl App {
         });
         let title = self.source_summary(ui, width);
         let parts = self.track_controls(ui, width);
-        let (formats, name) = self.destination(ui, width, &title);
+        let (formats, name) = self.destination(ui, width, &title, frame);
         (parts, formats, name)
     }
     fn source_summary(&mut self, ui: &mut Ui, width: f32) -> String {
@@ -62,7 +67,7 @@ impl App {
             if let Some(picture) = &self.poster {
                 Image::new(picture).corner_radius(9).paint_at(ui, rect);
             } else {
-                ui.painter().rect_filled(rect, 10., PALE);
+                ui.painter().rect_filled(rect, 10., tint(ui));
                 for (index, height) in [
                     3., 9., 6., 14., 8., 19., 5., 12., 23., 10., 16., 6., 11., 7., 3.,
                 ]
@@ -76,13 +81,13 @@ impl App {
                             pos2(coordinate, center - height),
                             pos2(coordinate, center + height),
                         ],
-                        Stroke::new(3.0_f32, Color32::from_rgb(105, 182, 168)),
+                        Stroke::new(3.0_f32, accent(ui).lerp_to_gamma(WHITE, 0.36)),
                     );
                 }
             }
             ui.vertical(|ui| {
                 ui.add_space(9.);
-                ui.add(Label::new(RichText::new(&title).size(18.).strong()).truncate())
+                ui.add(Label::new(RichText::new(&title).size(size(ui) + 2.).strong()).truncate())
                     .on_hover_text(&title);
                 ui.add(Label::new(RichText::new(desc).color(MUTED)).truncate());
             });
@@ -94,17 +99,9 @@ impl App {
                 (Mode::Transcript, "Только текст"),
             ] {
                 let active = mode == self.mode;
-                let control = Button::new(
-                    RichText::new(caption)
-                        .color(if active { GREEN } else { MUTED })
-                        .strong(),
-                )
-                .fill(if active { PALE } else { BG })
-                .stroke(Stroke::NONE)
-                .corner_radius(8);
                 if ui
                     .add_enabled_ui(!(mode == Mode::Video && self.local.is_some()), |ui| {
-                        ui.add_sized([(width - 22.) / 3., 36.], control)
+                        widgets::mode_button(ui, caption, (width - 22.) / 3., active)
                     })
                     .inner
                     .clicked()
@@ -119,7 +116,7 @@ impl App {
     fn track_controls(&mut self, ui: &mut Ui, width: f32) -> Vec<usize> {
         let format_width = (width - 10.) * 0.32;
         ui.horizontal(|ui| {
-            ui.add_sized([format_width, 20.], Label::new("Формат").halign(Align::Min));
+            widgets::field_label(ui, "Формат", format_width);
             ui.label(if self.local.is_some() {
                 "Исходный файл"
             } else {
@@ -196,7 +193,13 @@ impl App {
         });
         parts
     }
-    fn destination(&mut self, ui: &mut Ui, width: f32, title: &str) -> (Vec<String>, String) {
+    fn destination(
+        &mut self,
+        ui: &mut Ui,
+        width: f32,
+        title: &str,
+        frame: &eframe::Frame,
+    ) -> (Vec<String>, String) {
         let mut formats = vec![];
         if self.mode == Mode::Video {
             formats.push(VIDEO[self.video].to_string());
@@ -212,47 +215,115 @@ impl App {
         } else {
             title
         };
-        let name = clean(if self.name.trim().is_empty() {
-            placeholder
-        } else {
-            &self.name
+        let name_width = 99. + (size(ui) - 16.).max(0.) * 9.;
+        ui.horizontal(|ui| {
+            widgets::field_label(ui, "Имя файла", name_width);
+            edit(
+                ui,
+                &mut self.name,
+                width - name_width - 10.,
+                &clean(placeholder),
+            );
         });
         ui.horizontal(|ui| {
-            ui.add_sized([112., 24.], Label::new("Имя файла").halign(Align::Min));
-            edit(ui, &mut self.name, width - 135., &clean(placeholder));
-        });
-        ui.horizontal(|ui| {
-            ui.add_sized([112., 24.], Label::new("Сохранить в").halign(Align::Min));
-            ui.add_sized(
-                [width - 251., 32.],
-                Label::new(self.folder.to_string_lossy())
-                    .truncate()
-                    .halign(Align::Min),
-            )
-            .on_hover_text(self.folder.to_string_lossy());
+            widgets::field_label(ui, "Сохранить в", name_width);
+            let location = self.folder.to_string_lossy();
+            widgets::folder_path(ui, &location, width - name_width - 130.);
             if button(ui, "Выбрать…", 110., false).clicked() {
-                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                let mut picker = rfd::FileDialog::new().set_parent(frame);
+                if self.folder.is_dir() {
+                    picker = picker.set_directory(&self.folder);
+                }
+                if let Some(path) = picker.pick_folder() {
                     store("folder", &path.to_string_lossy());
                     self.folder = path;
                 }
             }
         });
-        ui.horizontal(|ui| {
-            let mut list = formats.join(" + ");
-            if self.translate && formats.contains(&"TXT".into()) {
-                list.push_str(" + RU.TXT");
-            }
-            ui.label(
-                RichText::new(format!("{}    ·    {}", short(&name, 40), list))
-                    .color(MUTED)
-                    .size(14.),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.link("Как работает TXT?").clicked() {
-                    self.dialog = 1;
-                }
+        let name = if self.name.trim().is_empty() {
+            placeholder.to_owned()
+        } else {
+            self.name.clone()
+        };
+        let safe_name = clean(&name);
+        let suffixes = extensions(&formats, self.translate && self.lang == 2);
+        if self.preview.as_ref().is_none_or(|last| {
+            last.folder != self.folder || last.input != safe_name || last.extensions != suffixes
+        }) {
+            let stem = available_stem(&self.folder, &safe_name, &suffixes);
+            self.preview = Some(Preview {
+                folder: self.folder.clone(),
+                input: safe_name,
+                stem,
+                extensions: suffixes,
             });
-        });
+        }
+        if let Some(preview) = &self.preview {
+            if preview.draw(ui, width) {
+                self.dialog = if self.dialog == Dialog::Help {
+                    Dialog::Closed
+                } else {
+                    Dialog::Help
+                };
+            }
+        }
         (formats, name)
+    }
+}
+
+pub(super) struct Preview {
+    folder: PathBuf,
+    input: String,
+    stem: String,
+    extensions: Vec<String>,
+}
+
+impl Preview {
+    fn draw(&self, ui: &mut Ui, width: f32) -> bool {
+        let names: Vec<_> = self
+            .extensions
+            .iter()
+            .map(|extension| format!("{}.{extension}", self.stem))
+            .collect();
+        let full = names.join("\n");
+        let preview_width = width - 165. - (size(ui) - 16.).max(0.) * 10.;
+        let font = FontId::proportional(size(ui) - 1.);
+        let measure = |text: &str| {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), font.clone(), INK)
+                .size()
+                .x
+        };
+
+        let format_names = |stem: &str| {
+            self.extensions
+                .iter()
+                .map(|suffix| format!("{stem}.{suffix}"))
+                .collect::<Vec<_>>()
+                .join(",  ")
+        };
+        let mut line = format_names(&self.stem);
+        if measure(&line) > preview_width {
+            let mut low = 2;
+            let mut high = self.stem.chars().count();
+            while low < high {
+                let middle = (low + high).div_ceil(2);
+                if measure(&format_names(&short(&self.stem, middle))) <= preview_width {
+                    low = middle;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            line = format_names(&short(&self.stem, low));
+        }
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(line).color(INK).size(size(ui) - 1.))
+                .on_hover_text(full);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.link("Как работает TXT?").clicked()
+            })
+            .inner
+        })
+        .inner
     }
 }
