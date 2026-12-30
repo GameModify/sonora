@@ -2,6 +2,7 @@
 use super::{
     bin,
     runtime::{dict, runtime},
+    tracks::{self, Choice, Track},
     State,
 };
 use anyhow::{ensure, Context, Result};
@@ -102,82 +103,15 @@ fn number(record: &Bound<PyAny>, key: &str) -> f64 {
         .and_then(|value| value.extract())
         .unwrap_or_default()
 }
-struct Track {
-    data: Py<PyAny>,
-    pub label: String,
-    pub audio: String,
-    pub height: u32,
-    pub fps: u32,
-    pub avc: bool,
-    pub bytes: f64,
-}
 pub struct Info {
     pub title: String,
     pub by: String,
     pub poster: Vec<u8>,
-    tracks: Vec<Track>,
-}
-fn preferred_index(heights: impl Iterator<Item = u32>, limit: u32) -> Option<usize> {
-    heights
-        .enumerate()
-        .filter(|(_, height)| limit == 0 || *height <= limit)
-        .max_by_key(|(index, height)| (*height, std::cmp::Reverse(*index)))
-        .map(|(index, _)| index)
+    tracks: Vec<Track<Py<PyAny>>>,
 }
 impl Info {
-    pub fn height(&self, parts: &[usize]) -> u32 {
-        parts
-            .first()
-            .and_then(|index| self.tracks.get(*index))
-            .map_or(0, |track| track.height)
-    }
-    pub fn choose(&self, choices: &[(String, Vec<usize>)], limit: u32) -> Option<usize> {
-        preferred_index(choices.iter().map(|(_, parts)| self.height(parts)), limit)
-    }
-    pub fn options(&self, video: bool, extension: &str) -> Vec<(String, Vec<usize>)> {
-        let mut ids: Vec<_> = (0..self.tracks.len()).collect();
-        let mut audio_indices: Vec<_> = ids
-            .iter()
-            .copied()
-            .filter(|&index| self.tracks[index].height == 0)
-            .collect();
-        if matches!(extension, "MP4" | "M4A") {
-            audio_indices.sort_by_key(|&index| !self.tracks[index].audio.starts_with("mp4a"));
-        }
-        ids.sort_by_key(|&index| {
-            let track = &self.tracks[index];
-            std::cmp::Reverse((track.height, track.fps, track.avc))
-        });
-        let mut seen = std::collections::HashSet::new();
-        let mut choices = vec![];
-        for index in if video { ids } else { audio_indices.clone() } {
-            let track = &self.tracks[index];
-            if (track.height > 0) != video || !seen.insert(track.label.clone()) {
-                continue;
-            }
-            let mut parts = vec![index];
-            if track.audio == "none" {
-                if let Some(&audio_index) = audio_indices.first() {
-                    parts.push(audio_index)
-                } else {
-                    continue;
-                }
-            }
-            let megabytes = parts
-                .iter()
-                .map(|&audio_index| self.tracks[audio_index].bytes)
-                .sum::<f64>()
-                / 1048576.;
-            let approx = if megabytes >= 1024. {
-                format!("   ≈ {:.2} ГБ", megabytes / 1024.)
-            } else if megabytes > 0. {
-                format!("   ≈ {:.1} МБ", megabytes)
-            } else {
-                String::new()
-            };
-            choices.push((format!("{}{approx}", track.label), parts));
-        }
-        choices
+    pub fn options(&self, video: bool, extension: &str) -> Vec<Choice> {
+        tracks::options(&self.tracks, video, extension)
     }
 }
 pub(super) fn address(source_url: &str) -> Result<url::Url> {
@@ -509,12 +443,4 @@ mod proxy_tests {
             worker.join().unwrap();
         }
     }
-}
-#[test]
-fn resolution_is_a_ceiling_and_not_a_menu_position() {
-    let choose = |values: Vec<u32>, limit| preferred_index(values.into_iter(), limit);
-    assert_eq!(choose(vec![2160, 1080, 720, 720, 480], 720), Some(2));
-    assert_eq!(choose(vec![1080, 480, 360], 720), Some(1));
-    assert_eq!(choose(vec![1080], 720), None);
-    assert_eq!(choose(vec![360, 720], 0), Some(1));
 }

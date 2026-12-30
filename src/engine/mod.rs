@@ -2,20 +2,22 @@
 mod download;
 mod export;
 mod filename;
-pub use export::{export, ExportOptions, Source};
 mod lookup;
 mod media;
 mod playlist;
-pub use lookup::worker;
-pub use playlist::{batch, list, playlist_link, BatchResult, Episode, Playlist};
 mod recognition;
 mod runtime;
 #[cfg(test)]
 mod tests;
+mod tracks;
 mod translation;
+
 use anyhow::{ensure, Result};
 pub use download::{check_proxy, cover, inspect, Info};
+pub use export::{export, ExportOptions, Source};
 pub use filename::{available_stem, clean, extensions};
+pub use lookup::worker;
+pub use playlist::{batch, list, playlist_link, BatchResult, Episode, Playlist};
 use std::{
     path::PathBuf,
     sync::{
@@ -23,6 +25,7 @@ use std::{
         Arc, Mutex,
     },
 };
+pub use tracks::preferred_video;
 fn home() -> PathBuf {
     std::env::current_exe()
         .unwrap()

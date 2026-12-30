@@ -116,12 +116,11 @@ impl Episode {
         let video = VIDEO.contains(&format.as_str());
         let choices = info.options(video, format);
         let index = if video {
-            info.choose(&choices, limit)
-                .context("Нет разрешения в заданных пределах")?
+            super::preferred_video(&choices, limit).context("Нет разрешения в заданных пределах")?
         } else {
             0
         };
-        let parts = &choices.get(index).context("Нет доступной дорожки")?.1;
+        let parts = &choices.get(index).context("Нет доступной дорожки")?.parts;
         task.name = self.filename(&task.name);
         export(
             Source::Remote {

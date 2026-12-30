@@ -7,7 +7,7 @@ impl App {
         }
         if let Some(info) = &self.info {
             let choices = info.options(true, VIDEO[self.video]);
-            if let Some(index) = info.choose(&choices, self.preferred) {
+            if let Some(index) = preferred_video(&choices, self.preferred) {
                 self.quality = index;
             } else if !choices.is_empty() {
                 self.quality = choices.len() - 1;
@@ -33,8 +33,8 @@ impl App {
             if self.selection.catalog.is_some() {
                 self.remember_height(self.selection.limit);
             } else if let Some(info) = &self.info {
-                if let Some((_, parts)) = info.options(true, VIDEO[self.video]).get(self.quality) {
-                    self.remember_height(info.height(parts));
+                if let Some(choice) = info.options(true, VIDEO[self.video]).get(self.quality) {
+                    self.remember_height(choice.height);
                 }
             }
         } else {
@@ -213,7 +213,7 @@ impl App {
                         )
                     })
                     .unwrap_or_default();
-                let labels: Vec<_> = options.iter().map(|choice| choice.0.as_str()).collect();
+                let labels: Vec<_> = options.iter().map(|choice| choice.label.as_str()).collect();
                 self.quality = self.quality.min(options.len().saturating_sub(1));
                 let changed = combo(
                     ui,
@@ -223,11 +223,9 @@ impl App {
                     &labels,
                 );
                 if let Some(option) = options.get(self.quality) {
-                    parts = option.1.clone();
+                    parts = option.parts.clone();
                     if self.mode == Mode::Video && changed {
-                        if let Some(info) = &self.info {
-                            self.remember_height(info.height(&parts));
-                        }
+                        self.remember_height(option.height);
                     }
                 }
             }
