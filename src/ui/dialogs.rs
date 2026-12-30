@@ -780,7 +780,7 @@ impl App {
             return;
         }
         let title = if options {
-            "Оформление"
+            "Настройки"
         } else if network {
             "Подключение"
         } else {
@@ -900,7 +900,7 @@ impl App {
                     ui.ctx().request_repaint();
                 }
                 let title = if options {
-                    "Оформление"
+                    "Настройки"
                 } else if network {
                     "Подключение"
                 } else {

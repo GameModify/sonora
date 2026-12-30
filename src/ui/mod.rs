@@ -424,7 +424,7 @@ impl eframe::App for App {
                             RichText::new("Sonora")
                                 .font(FontId::new(24., FontFamily::Name("semi".into()))),
                         );
-                        if button(ui, "Опции", 94., false).clicked() {
+                        if button(ui, "Настройки", 120., false).clicked() {
                             self.preview_style = self.appearance;
                             self.dialog = Dialog::Options;
                         }
