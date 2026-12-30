@@ -42,11 +42,22 @@ $env:PATH = "$install;$env:PATH"
 $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$PWD=/build" + [char]31 + "--remap-path-prefix=$env:USERPROFILE=/developer"
 cargo fmt --check
 if ($LASTEXITCODE) { throw 'Formatting check failed' }
-cargo test --locked --release -- --include-ignored
-if ($LASTEXITCODE) { throw 'Tests failed' }
 cargo clippy --locked --release --all-targets -- -D warnings
 if ($LASTEXITCODE) { throw 'Lint failed' }
 cargo build --locked --release
 if ($LASTEXITCODE) { throw 'Build failed' }
 Copy-Item (Join-Path $target 'release\Sonora.exe') $install
+# Child-process tests need the actual packaged executable and its embedded runtime.
+$previousTestExe = $env:SONORA_TEST_EXE
+try {
+    $env:SONORA_TEST_EXE = Join-Path $install 'Sonora.exe'
+    cargo test --locked --release -- --include-ignored --skip youtube_live_
+    if ($LASTEXITCODE) { throw 'Local tests failed' }
+    if ($env:SONORA_TEST_LIST) {
+        cargo test --locked --release youtube_live_ -- --ignored --test-threads=1
+        if ($LASTEXITCODE) { throw 'YouTube tests failed' }
+    }
+} finally {
+    $env:SONORA_TEST_EXE = $previousTestExe
+}
 Write-Output "Built $install\Sonora.exe"

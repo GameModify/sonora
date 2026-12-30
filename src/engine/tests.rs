@@ -58,7 +58,7 @@ fn exports_requested_formats_without_overwriting() -> Result<()> {
 
 #[test]
 #[ignore = "requires SONORA_TEST_EXE and a public YouTube playlist in SONORA_TEST_LIST"]
-fn exports_nonconsecutive_episodes() -> Result<()> {
+fn youtube_live_exports_nonconsecutive_episodes() -> Result<()> {
     let state = State::default();
     let playlist = list(&std::env::var("SONORA_TEST_LIST")?, "", &state)?;
     ensure!(playlist.entries.len() >= 3, "Expected at least three items");

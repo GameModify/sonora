@@ -373,7 +373,7 @@ mod tests {
     use super::*;
     #[test]
     #[ignore = "requires SONORA_TEST_EXE and SONORA_TEST_LIST"]
-    fn checks_entire_row_and_applies_only_the_draft() -> anyhow::Result<()> {
+    fn youtube_live_checks_entire_row_and_applies_only_the_draft() -> anyhow::Result<()> {
         let ctx = Context::default();
         Appearance::default().apply(&ctx, true);
         let catalog = list(&std::env::var("SONORA_TEST_LIST")?, "", &State::default())?;
