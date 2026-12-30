@@ -58,7 +58,7 @@ fn engine<'a>(py: Python<'a>, proxy: &str, hook: Option<Hook>) -> Result<Bound<'
     runtime(py)?;
     let options = dict(
         py,
-        json!({"proxy":proxy,"noprogress":true,"quiet":true,"no_warnings":true,"cachedir":false,
+        json!({"proxy":proxy,"logtostderr":true,"noprogress":true,"quiet":true,"no_warnings":true,"cachedir":false,
  "js_runtimes":{"node":{"path":bin().join("node.exe")}},"noplaylist":true,"playlistend":1,
  "socket_timeout":16,"retries":3,"fragment_retries":5,"concurrent_fragment_downloads":8,
  "hls_prefer_native":true,"skip_unavailable_fragments":false,"fixup":"never","color":"no_color",
@@ -164,7 +164,7 @@ impl Info {
         choices
     }
 }
-pub fn inspect(source_url: &str, proxy: &str) -> Result<Arc<Info>> {
+pub(super) fn address(source_url: &str) -> Result<url::Url> {
     let address = url::Url::parse(source_url.trim())
         .context("Вставьте ссылку на YouTube или запись Twitch")?;
     let host = address.host_str().unwrap_or("");
@@ -181,8 +181,15 @@ pub fn inspect(source_url: &str, proxy: &str) -> Result<Arc<Info>> {
             "Нужна запись Twitch вида twitch.tv/videos/123456"
         )
     }
+    Ok(address)
+}
+pub(super) fn fetch(source_url: &str, proxy: &str, with_poster: bool) -> Result<(Vec<u8>, String)> {
+    let address = address(source_url)?;
     Python::with_gil(|py| -> Result<_> {
         let downloader = engine(py, proxy, None)?;
+        let params = downloader.getattr("params")?;
+        params.set_item("socket_timeout", 10)?;
+        params.set_item("extractor_retries", 1)?;
         let info = downloader.call_method1("extract_info", (address.as_str(), false))?;
         ensure!(
             !info
@@ -192,6 +199,49 @@ pub fn inspect(source_url: &str, proxy: &str) -> Result<Arc<Info>> {
                 && info.get_item("entries").is_err(),
             "Нужна отдельная завершённая запись"
         );
+        let mut poster = vec![];
+        let thumbnail_url = text(&info, "thumbnail");
+        if with_poster && thumbnail_url.starts_with("https://") {
+            if let Ok(response) = downloader.call_method1("urlopen", (thumbnail_url,)) {
+                poster = response
+                    .call_method1("read", (4194304,))
+                    .and_then(|bytes| bytes.extract())
+                    .unwrap_or_default();
+                let _ = response.call_method0("close");
+            }
+        }
+
+        let record = PyDict::new(py);
+        for key in [
+            "id",
+            "title",
+            "uploader",
+            "duration",
+            "extractor",
+            "extractor_key",
+            "http_headers",
+            "webpage_url",
+            "formats",
+        ] {
+            if let Ok(value) = info.get_item(key) {
+                record.set_item(key, value)?;
+            }
+        }
+        let safe = downloader.call_method1("sanitize_info", (record,))?;
+        let encoded = py
+            .import("json")?
+            .call_method1("dumps", (safe,))?
+            .extract()?;
+        Ok((poster, encoded))
+    })
+}
+pub fn inspect(source_url: &str, proxy: &str, poster: bool, state: &State) -> Result<Arc<Info>> {
+    let (poster, body) = super::lookup::query(source_url, proxy, poster, state)?;
+    Python::with_gil(|py| -> Result<_> {
+        runtime(py)?;
+        let info = py
+            .import("json")?
+            .call_method1("loads", (pyo3::types::PyBytes::new(py, &body),))?;
         let title = text(&info, "title");
         let seconds = number(&info, "duration") as u64;
         let by = format!(
@@ -282,17 +332,6 @@ pub fn inspect(source_url: &str, proxy: &str) -> Result<Arc<Info>> {
             });
         }
         ensure!(!tracks.is_empty(), "Нет доступных дорожек");
-        let mut poster = vec![];
-        let thumbnail_url = text(&info, "thumbnail");
-        if thumbnail_url.starts_with("https://") {
-            if let Ok(response) = downloader.call_method1("urlopen", (thumbnail_url,)) {
-                poster = response
-                    .call_method1("read", (4194304,))
-                    .and_then(|bytes| bytes.extract())
-                    .unwrap_or_default();
-                let _ = response.call_method0("close");
-            }
-        }
         Ok(Arc::new(Info {
             title,
             by,

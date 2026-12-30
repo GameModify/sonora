@@ -57,3 +57,48 @@ fn exports_requested_formats_without_overwriting() -> Result<()> {
     assert!(fs::read(&outputs[1])?.starts_with(b"ID3"));
     Ok(())
 }
+
+#[test]
+#[ignore = "requires SONORA_TEST_EXE with bundled yt-dlp"]
+fn cancels_unresponsive_format_request() -> Result<()> {
+    use std::{
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+    ensure!(
+        std::env::var_os("SONORA_TEST_EXE").is_some(),
+        "Set SONORA_TEST_EXE"
+    );
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let proxy = format!("http://{}", listener.local_addr()?);
+    let state = State::default();
+    let stop = state.stop.clone();
+    let worker = thread::spawn(move || {
+        inspect(
+            "https://www.youtube.com/watch?v=abcdefghijk",
+            &proxy,
+            true,
+            &state,
+        )
+    });
+    let started = Instant::now();
+    let _peer = loop {
+        if let Ok((peer, _)) = listener.accept() {
+            break peer;
+        }
+        if started.elapsed() > Duration::from_secs(12) || worker.is_finished() {
+            stop.store(true, Ordering::Relaxed);
+            anyhow::bail!("No request received");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let clicked = Instant::now();
+    stop.store(true, Ordering::Relaxed);
+    let result = worker.join().unwrap();
+    assert_eq!(result.err().unwrap().to_string(), "Остановлено");
+    println!("Cancellation took {:?}", clicked.elapsed());
+    assert!(clicked.elapsed() < Duration::from_secs(2));
+    Ok(())
+}

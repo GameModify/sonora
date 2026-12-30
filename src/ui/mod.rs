@@ -223,7 +223,7 @@ impl App {
         self.status = String::new();
     }
     fn load(&mut self) {
-        if self.blocked {
+        if self.blocked || self.job.is_some() {
             return;
         }
         let url = self.url.trim().to_owned();
@@ -235,9 +235,10 @@ impl App {
         self.state = State::default();
         self.started = Instant::now();
         self.desktop.watch(&mut self.state);
+        let state = self.state.clone();
         self.state.set("Получаю доступные форматы…", -1.);
         self.job = Some(self.desktop.wrap(self.state.clone(), self.notify, move || {
-            inspect(&url, &proxy).map(Output::Loaded)
+            inspect(&url, &proxy, true, &state).map(Output::Loaded)
         }));
     }
     fn update_job(&mut self, context: &Context) {
@@ -368,7 +369,7 @@ impl eframe::App for App {
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add_enabled_ui(!busy, |ui| {
-                                let network_caption = if self.blocked {
+                                let network_caption = if self.blocked || self.job.is_some() {
                                     "Проверьте сеть"
                                 } else {
                                     ["Сеть", "SOCKS5", "HTTP", "HTTPS"][self.network.kind]
@@ -492,7 +493,18 @@ impl eframe::App for App {
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if busy {
-                                if button(ui, "Остановить", 151., true).clicked() {
+                                if button(
+                                    ui,
+                                    if self.state.stop.load(Ordering::Relaxed) {
+                                        "Отмена…"
+                                    } else {
+                                        "Отменить"
+                                    },
+                                    151.,
+                                    true,
+                                )
+                                .clicked()
+                                {
                                     self.state.stop.store(true, Ordering::Relaxed);
                                 }
                             } else if ui

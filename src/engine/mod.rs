@@ -1,7 +1,9 @@
 //! Media jobs run on a worker thread. Only status and cancellation are shared with the UI.
 mod download;
 mod filename;
+mod lookup;
 mod media;
+pub use lookup::worker;
 mod recognition;
 mod runtime;
 #[cfg(test)]
