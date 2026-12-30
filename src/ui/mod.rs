@@ -1,20 +1,16 @@
 mod appearance;
 mod covers;
 mod desktop;
+mod jobs;
+use jobs::Job;
 mod panel;
 mod playlist;
 use appearance::{accent, size, tint, Appearance};
-use std::time::Instant;
+
 mod vault;
 use crate::engine::*;
 use eframe::egui::*;
-use std::{
-    path::PathBuf,
-    process::Command,
-    sync::{atomic::Ordering, Arc},
-    thread,
-    time::Duration,
-};
+use std::{path::PathBuf, process::Command, sync::Arc, thread, time::Duration};
 
 const GREEN: Color32 = Color32::from_rgb(6, 115, 98);
 const INK: Color32 = Color32::from_rgb(22, 26, 32);
@@ -34,12 +30,6 @@ enum Mode {
     Audio,
     Transcript,
 }
-enum Output {
-    Playlist(Playlist),
-    Batch(BatchResult),
-    Loaded(Arc<Info>),
-    Saved(Vec<PathBuf>),
-}
 pub struct App {
     appearance: Appearance,
     preview_style: Appearance,
@@ -47,7 +37,6 @@ pub struct App {
     speech: SpeechOptions,
     notify: bool,
     adapter: String,
-    started: Instant,
     url: String,
     local: Option<PathBuf>,
     info: Option<Arc<Info>>,
@@ -75,9 +64,8 @@ pub struct App {
     preferences: Preferences,
     status: String,
     err: String,
-    state: State,
     closing: bool,
-    job: Option<thread::JoinHandle<anyhow::Result<Output>>>,
+    job: Option<Job>,
     logo: TextureHandle,
     window_icon: Arc<IconData>,
 }
@@ -187,7 +175,6 @@ impl App {
             speech: SpeechOptions::default(),
             notify: true,
             adapter: String::new(),
-            started: Instant::now(),
             url: String::new(),
             local: None,
             info: None,
@@ -220,168 +207,11 @@ impl App {
             preferences: Preferences::default(),
             status: String::new(),
             err: String::new(),
-            state: State::default(),
             closing: false,
             job: None,
             logo: context.load_texture("brand", icon_image(&window_icon), TextureOptions::LINEAR),
             window_icon,
         }
-    }
-    fn reset(&mut self) {
-        self.desktop.clear();
-        self.selection = Default::default();
-        self.local = None;
-        self.info = None;
-        self.poster = None;
-        self.quality = 0;
-        self.err.clear();
-        self.status = String::new();
-    }
-    fn load(&mut self) {
-        if self.blocked || self.job.is_some() {
-            return;
-        }
-        let url = self.url.trim().to_owned();
-        self.reset();
-        match playlist_link(&url) {
-            Some((link, true)) => self.selection.mixed = Some(link),
-            Some((link, false)) => self.lookup(link, true),
-            None => self.lookup(url, false),
-        }
-    }
-    fn lookup(&mut self, url: String, playlist: bool) {
-        let Ok(proxy) = self.network.value() else {
-            self.err = "Проверьте настройки прокси".into();
-            return;
-        };
-        self.state = State::default();
-        self.started = Instant::now();
-        self.desktop.watch(&mut self.state);
-        self.state.set(
-            if playlist {
-                "Получаю список видео…"
-            } else {
-                "Получаю доступные форматы…"
-            },
-            -1.,
-        );
-        let state = self.state.clone();
-        self.job = Some(self.desktop.wrap(self.state.clone(), self.notify, move || {
-            if playlist {
-                list(&url, &proxy, &state).map(Output::Playlist)
-            } else {
-                inspect(&url, &proxy, true, &state).map(Output::Loaded)
-            }
-        }));
-    }
-    fn update_job(&mut self, context: &Context) {
-        if let Some(job) = &self.job {
-            if !job.is_finished() {
-                context.request_repaint_after(Duration::from_millis(125));
-                return;
-            }
-            let res = self
-                .job
-                .take()
-                .unwrap()
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("Ошибка фоновой операции")));
-            if self.state.stop.load(Ordering::Relaxed) {
-                self.status = "Остановлено".into();
-                return;
-            }
-            match res {
-                Ok(Output::Loaded(metadata)) => {
-                    self.poster = texture(context, &metadata.poster);
-                    self.info = Some(metadata);
-                    self.status.clear();
-                    self.restore_quality();
-                }
-                Ok(Output::Playlist(catalog)) => {
-                    self.selection.open(catalog, self.preferred);
-                    self.status.clear();
-                }
-                Ok(Output::Batch(result)) => {
-                    self.preview = None;
-                    self.status = format!(
-                        "Готово видео: {}   Файлов: {}",
-                        result.completed,
-                        result.files.len()
-                    );
-                    if !result.failed.is_empty() {
-                        self.err = format!(
-                            "Готово: {}   Пропущено: {}\n{}",
-                            result.completed,
-                            result.failed.len(),
-                            result.failed.join("\n")
-                        );
-                    }
-                }
-                Ok(Output::Saved(files)) => {
-                    self.preview = None;
-                    self.status = format!(
-                        "Сохранено ({})  {}",
-                        files.len(),
-                        files[0].file_name().unwrap().to_string_lossy()
-                    );
-                }
-                Err(error) => {
-                    self.err = if self.network.kind > 0
-                        && self.local.is_none()
-                        && !self.network.password.is_empty()
-                        && error.to_string().contains("://")
-                    {
-                        "Ошибка при обращении к сети. Проверьте прокси и доступность ссылки.".into()
-                    } else {
-                        error.to_string()
-                    };
-                    self.status = "Не удалось завершить операцию".into();
-                }
-            }
-        }
-    }
-    fn start(&mut self, parts: Vec<usize>, formats: Vec<String>, name: String) {
-        self.err.clear();
-        self.state = State::default();
-        self.started = Instant::now();
-        self.desktop.watch(&mut self.state);
-        self.state.set("Подготовка…", -1.);
-        let Ok(proxy) = self.network.value() else {
-            self.err = "Проверьте настройки прокси".into();
-            return;
-        };
-        let local = self.local.clone();
-        let info = self.info.clone();
-        let task = ExportOptions {
-            speech: self.speech,
-            formats,
-            name,
-            folder: self.folder.clone(),
-            lang: self.lang,
-            model: self.model,
-            translate: self.translate,
-        };
-        let episodes: Vec<_> = self.selection.selected().cloned().collect();
-        let limit = self.selection.limit;
-        let state = self.state.clone();
-        self.job = Some(self.desktop.wrap(self.state.clone(), self.notify, move || {
-            if episodes.is_empty() {
-                let source = if let Some(path) = &local {
-                    Source::Local(path)
-                } else {
-                    Source::Remote {
-                        info: info
-                            .as_deref()
-                            .ok_or_else(|| anyhow::anyhow!("Получите список форматов"))?,
-                        parts: &parts,
-                        proxy: &proxy,
-                    }
-                };
-                export(source, &task, &state).map(Output::Saved)
-            } else {
-                batch(episodes, task, &proxy, limit, state).map(Output::Batch)
-            }
-        }));
     }
 }
 impl eframe::App for App {
@@ -392,7 +222,9 @@ impl eframe::App for App {
         self.update_job(context);
         let busy = self.job.is_some();
         if busy && context.input(|input| input.viewport().close_requested()) {
-            self.state.stop.store(true, Ordering::Relaxed);
+            if let Some(job) = &self.job {
+                job.cancel();
+            }
             context.send_viewport_cmd(ViewportCommand::CancelClose);
             self.closing = true;
         }
@@ -486,20 +318,21 @@ impl eframe::App for App {
                             ui.add_enabled_ui(!busy, |ui| self.panel(ui, frame)).inner
                         })
                         .inner;
-                    let (message, progress) = if busy {
-                        self.state.progress_state.lock().unwrap().clone()
+                    let current = self.job.as_ref().filter(|_| busy);
+                    let (message, progress) = if let Some(job) = current {
+                        job.progress()
                     } else {
                         (self.status.clone(), 0.)
                     };
                     let footer_top = ui.max_rect().bottom() - 38.;
-                    if busy {
+                    if let Some(job) = current {
                         let track = Rect::from_min_size(
                             pos2(ui.min_rect().left(), footer_top - 10.),
                             vec2(ui.available_width(), 5.),
                         );
                         ui.painter().rect_filled(track, 3., tint(ui));
                         let active = if progress < 0. {
-                            let fraction = (self.started.elapsed().as_secs_f32() * 0.55).fract();
+                            let fraction = (job.elapsed().as_secs_f32() * 0.55).fract();
                             Rect::from_min_size(
                                 track.min + vec2(fraction * track.width() * 0.8, 0.),
                                 vec2(track.width() * 0.2, 5.),
@@ -518,8 +351,8 @@ impl eframe::App for App {
                         }
                     }
                     ui.add_space((footer_top - ui.cursor().top()).max(0.));
-                    let message = if busy {
-                        let elapsed = self.started.elapsed().as_secs();
+                    let message = if let Some(job) = current {
+                        let elapsed = job.elapsed().as_secs();
                         let percent = if progress >= 0. {
                             format!("{:.0}%   ", progress * 100.)
                         } else {
@@ -564,10 +397,10 @@ impl eframe::App for App {
                             },
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if busy {
+                            if let Some(job) = self.job.as_ref().filter(|_| busy) {
                                 if button(
                                     ui,
-                                    if self.state.stop.load(Ordering::Relaxed) {
+                                    if job.cancelled() {
                                         "Отмена…"
                                     } else {
                                         "Отменить"
@@ -577,7 +410,7 @@ impl eframe::App for App {
                                 )
                                 .clicked()
                                 {
-                                    self.state.stop.store(true, Ordering::Relaxed);
+                                    job.cancel();
                                 }
                             } else if ui
                                 .add_enabled_ui(

@@ -1,6 +1,7 @@
-use super::*;
+use crate::engine::State;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::sync::mpsc::{self, Sender};
+use std::{sync::Arc, thread, time::Duration};
 use windows::Win32::{
     Foundation::HWND,
     System::Com::*,
@@ -15,13 +16,13 @@ pub(super) fn window(creation: &eframe::CreationContext) -> Option<isize> {
     }
 }
 
-enum Event {
+pub(super) enum Event {
     Progress(f32),
     Done(bool),
     Failed,
     Clear,
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Desktop(Option<Sender<Event>>);
 impl Desktop {
     pub fn new(handle: Option<isize>) -> Self {
@@ -125,35 +126,12 @@ impl Desktop {
             }));
         }
     }
-    pub fn wrap(
-        &self,
-        state: State,
-        notify: bool,
-        work: impl FnOnce() -> anyhow::Result<Output> + Send + 'static,
-    ) -> thread::JoinHandle<anyhow::Result<Output>> {
-        let sender = self.0.clone();
-        thread::spawn(move || {
-            let result = work();
-            if let Some(sender) = sender {
-                let event = if state.stop.load(Ordering::Relaxed) {
-                    Event::Clear
-                } else {
-                    match &result {
-                        Ok(Output::Saved(_)) => Event::Done(notify),
-                        Ok(Output::Batch(result)) if !result.failed.is_empty() => Event::Failed,
-                        Ok(Output::Batch(_)) => Event::Done(notify),
-                        Ok(Output::Playlist(_) | Output::Loaded(_)) => Event::Clear,
-                        Err(_) => Event::Failed,
-                    }
-                };
-                let _ = sender.send(event);
-            }
-            result
-        })
+    pub(super) fn send(&self, event: Event) {
+        if let Some(sender) = &self.0 {
+            let _ = sender.send(event);
+        }
     }
     pub fn clear(&self) {
-        if let Some(sender) = &self.0 {
-            let _ = sender.send(Event::Clear);
-        }
+        self.send(Event::Clear);
     }
 }
