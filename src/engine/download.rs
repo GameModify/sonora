@@ -117,7 +117,23 @@ pub struct Info {
     pub poster: Vec<u8>,
     tracks: Vec<Track>,
 }
+fn preferred_index(heights: impl Iterator<Item = u32>, limit: u32) -> Option<usize> {
+    heights
+        .enumerate()
+        .filter(|(_, height)| limit == 0 || *height <= limit)
+        .max_by_key(|(index, height)| (*height, std::cmp::Reverse(*index)))
+        .map(|(index, _)| index)
+}
 impl Info {
+    pub fn height(&self, parts: &[usize]) -> u32 {
+        parts
+            .first()
+            .and_then(|index| self.tracks.get(*index))
+            .map_or(0, |track| track.height)
+    }
+    pub fn choose(&self, choices: &[(String, Vec<usize>)], limit: u32) -> Option<usize> {
+        preferred_index(choices.iter().map(|(_, parts)| self.height(parts)), limit)
+    }
     pub fn options(&self, video: bool, extension: &str) -> Vec<(String, Vec<usize>)> {
         let mut ids: Vec<_> = (0..self.tracks.len()).collect();
         let mut audio_indices: Vec<_> = ids
@@ -423,4 +439,12 @@ mod proxy_tests {
             worker.join().unwrap();
         }
     }
+}
+#[test]
+fn resolution_is_a_ceiling_and_not_a_menu_position() {
+    let choose = |values: Vec<u32>, limit| preferred_index(values.into_iter(), limit);
+    assert_eq!(choose(vec![2160, 1080, 720, 720, 480], 720), Some(2));
+    assert_eq!(choose(vec![1080, 480, 360], 720), Some(1));
+    assert_eq!(choose(vec![1080], 720), None);
+    assert_eq!(choose(vec![360, 720], 0), Some(1));
 }

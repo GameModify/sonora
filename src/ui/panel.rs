@@ -1,5 +1,46 @@
 use super::*;
 impl App {
+    pub(super) fn restore_quality(&mut self) {
+        self.quality = 0;
+        if self.mode != Mode::Video || !self.remember || self.preferred == 0 {
+            return;
+        }
+        if let Some(info) = &self.info {
+            let choices = info.options(true, VIDEO[self.video]);
+            if let Some(index) = info.choose(&choices, self.preferred) {
+                self.quality = index;
+            } else if !choices.is_empty() {
+                self.quality = choices.len() - 1;
+                self.status = format!("Нет качества до {}p. Проверьте выбор.", self.preferred);
+            }
+        }
+    }
+    pub(super) fn remember_height(&mut self, height: u32) {
+        if self.remember {
+            self.preferred = height;
+            store("videoHeight", &height.to_string());
+        }
+    }
+    fn remember_control(&mut self, ui: &mut Ui) {
+        let changed = ui
+            .checkbox(&mut self.remember, "Запоминать качество")
+            .on_hover_text("Выбирать такое же разрешение или ближайшее ниже после перезапуска и для новых ссылок.")
+            .changed();
+        if !changed {
+            return;
+        }
+        if self.remember {
+            if let Some(info) = &self.info {
+                if let Some((_, parts)) = info.options(true, VIDEO[self.video]).get(self.quality) {
+                    self.remember_height(info.height(parts));
+                }
+            }
+        } else {
+            self.preferred = 0;
+            store("videoHeight", "0");
+        }
+        store("rememberQuality", if self.remember { "1" } else { "0" });
+    }
     pub(super) fn panel(
         &mut self,
         ui: &mut Ui,
@@ -107,7 +148,9 @@ impl App {
                     .clicked()
                 {
                     self.mode = mode;
-                    self.quality = 0;
+                    if !active {
+                        self.restore_quality();
+                    }
                 }
             }
         });
@@ -122,6 +165,11 @@ impl App {
             } else {
                 "Качество"
             });
+            if self.mode == Mode::Video && self.local.is_none() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    self.remember_control(ui)
+                });
+            }
         });
         let mut parts = vec![];
         ui.horizontal(|ui| {
@@ -157,7 +205,7 @@ impl App {
                     .unwrap_or_default();
                 let labels: Vec<_> = options.iter().map(|choice| choice.0.as_str()).collect();
                 self.quality = self.quality.min(options.len().saturating_sub(1));
-                combo(
+                let changed = combo(
                     ui,
                     "quality",
                     width - format_width - 12.,
@@ -166,6 +214,11 @@ impl App {
                 );
                 if let Some(option) = options.get(self.quality) {
                     parts = option.1.clone();
+                    if self.mode == Mode::Video && changed {
+                        if let Some(info) = &self.info {
+                            self.remember_height(info.height(&parts));
+                        }
+                    }
                 }
             }
         });

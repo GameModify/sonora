@@ -54,6 +54,8 @@ pub struct App {
     video: usize,
     audio: usize,
     quality: usize,
+    remember: bool,
+    preferred: u32,
     extra: bool,
     txt: bool,
     lang: usize,
@@ -127,6 +129,10 @@ impl App {
         };
         app.speech.timestamps = read("timestamps") == "1";
         app.speech.quality = read("beamSearch") == "1";
+        app.remember = read("rememberQuality") == "1";
+        if app.remember {
+            app.preferred = read("videoHeight").parse().unwrap_or_default();
+        }
         app.notify = read("notify") != "0";
         app
     }
@@ -192,6 +198,8 @@ impl App {
             video: 0,
             audio: 1,
             quality: 0,
+            remember: false,
+            preferred: 0,
             extra: false,
             txt: false,
             lang: 0,
@@ -261,8 +269,8 @@ impl App {
                 Ok(Output::Loaded(metadata)) => {
                     self.poster = texture(context, &metadata.poster);
                     self.info = Some(metadata);
-                    self.quality = 0;
                     self.status.clear();
+                    self.restore_quality();
                 }
                 Ok(Output::Saved(files)) => {
                     self.preview = None;
