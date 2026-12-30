@@ -199,6 +199,42 @@ pub(super) fn address(source_url: &str) -> Result<url::Url> {
     }
     Ok(address)
 }
+fn thumbnail(record: &Bound<PyAny>) -> String {
+    let Ok(items) = record.get_item("thumbnails") else {
+        return text(record, "thumbnail");
+    };
+    let Ok(items) = items.downcast::<PyList>() else {
+        return String::new();
+    };
+    items
+        .iter()
+        .filter(|item| number(item, "width") <= 640.)
+        .max_by_key(|item| number(item, "width") as u32)
+        .map(|item| text(&item, "url"))
+        .unwrap_or_default()
+}
+
+pub fn cover(url: &str, proxy: &str) -> Result<Vec<u8>> {
+    let address = url::Url::parse(url)?;
+    ensure!(
+        address.scheme() == "https"
+            && address
+                .host_str()
+                .is_some_and(|host| host.ends_with(".ytimg.com") || host.ends_with(".ggpht.com")),
+        "Недоступная обложка"
+    );
+    Python::with_gil(|py| {
+        let client = engine(py, proxy, None)?;
+        client.getattr("params")?.set_item("socket_timeout", 5)?;
+        let response = client.call_method1("urlopen", (url,))?;
+        let data = response
+            .call_method1("read", (2 * 1024 * 1024,))
+            .and_then(|bytes| bytes.extract());
+        let _ = response.call_method0("close");
+        Ok(data?)
+    })
+}
+
 pub(super) fn fetch(
     source_url: &str,
     proxy: &str,
@@ -229,6 +265,7 @@ pub(super) fn fetch(
                 let id = text(&entry, "id");
                 videos.push(json!({
                     "id": id,
+                    "cover":thumbnail(&entry),
                     "title": text(&entry,"title"),
                     "live": text(&entry,"live_status"),
                     "availability": text(&entry,"availability")
@@ -236,7 +273,8 @@ pub(super) fn fetch(
             }
             return Ok((
                 vec![],
-                json!({"title":text(&info,"title"),"entries":videos}).to_string(),
+                json!({"title":text(&info,"title"),"entries":videos,"cover":thumbnail(&info)})
+                    .to_string(),
             ));
         }
         ensure!(

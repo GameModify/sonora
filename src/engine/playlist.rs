@@ -5,11 +5,13 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 pub struct Playlist {
+    pub cover: String,
     pub title: String,
     pub entries: Vec<Episode>,
 }
 #[derive(Clone)]
 pub struct Episode {
+    pub cover: String,
     pub number: usize,
     pub title: String,
     id: String,
@@ -70,6 +72,7 @@ fn decode(data: &Value) -> Result<Playlist> {
                 .filter(|text| !text.is_empty())
                 .unwrap_or(id);
             Some(Episode {
+                cover: row["cover"].as_str().unwrap_or_default().into(),
                 number: index + 1,
                 title: title.into(),
                 id: id.into(),
@@ -78,6 +81,7 @@ fn decode(data: &Value) -> Result<Playlist> {
         .collect();
     ensure!(!entries.is_empty(), "В плейлисте нет доступных видео");
     Ok(Playlist {
+        cover: data["cover"].as_str().unwrap_or_default().into(),
         title: data["title"]
             .as_str()
             .filter(|title| !title.is_empty())

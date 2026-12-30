@@ -1,4 +1,5 @@
 mod appearance;
+mod covers;
 mod desktop;
 mod panel;
 mod playlist;

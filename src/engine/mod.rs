@@ -12,7 +12,7 @@ mod runtime;
 mod tests;
 mod translation;
 use anyhow::{ensure, Context, Result};
-pub use download::{check_proxy, inspect, Info};
+pub use download::{check_proxy, cover, inspect, Info};
 pub use filename::{available_stem, clean, extensions};
 use media::convert;
 use recognition::speech;

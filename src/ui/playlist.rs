@@ -8,6 +8,7 @@ pub(super) struct Selection {
     draft: Option<Vec<bool>>,
     pub limit: u32,
     shown: bool,
+    covers: covers::Covers,
 }
 impl Selection {
     pub fn open(&mut self, catalog: Playlist, limit: u32) {
@@ -59,12 +60,12 @@ impl Selection {
         self.draft.is_some()
     }
 
-    fn picker(&mut self, ctx: &Context, icon: Arc<IconData>) {
+    fn picker(&mut self, ctx: &Context, network: &Network, icon: Arc<IconData>) {
         if !self.is_open() {
             self.shown = false;
             return;
         }
-        let size = vec2(660., 566.);
+        let size = vec2(790., 566.);
         let mut action = Decision::Wait;
         if ctx.embed_viewports() {
             let mut open = true;
@@ -75,7 +76,7 @@ impl Selection {
                 .default_size(size)
                 .show(ctx, |ui| {
                     ui.set_min_size(size - vec2(28., 24.));
-                    action = self.content(ui, false);
+                    action = self.content(ui, network, false);
                 });
             if !open {
                 action = Decision::Cancel;
@@ -106,7 +107,7 @@ impl Selection {
                                 .fill(WHITE)
                                 .inner_margin(Margin::symmetric(14, 8)),
                         )
-                        .show(child, |ui| action = self.content(ui, true));
+                        .show(child, |ui| action = self.content(ui, network, true));
                     if child.input(|input| {
                         input.viewport().close_requested() || input.key_pressed(Key::Escape)
                     }) {
@@ -135,7 +136,7 @@ impl Selection {
         }
     }
 
-    fn content(&mut self, ui: &mut Ui, native: bool) -> Decision {
+    fn content(&mut self, ui: &mut Ui, network: &Network, native: bool) -> Decision {
         let (Some(list), Some(draft)) = (&self.catalog, &mut self.draft) else {
             return Decision::Cancel;
         };
@@ -167,9 +168,11 @@ impl Selection {
         ui.horizontal(|ui| {
             if button(ui, "Выбрать все", 144., true).clicked() {
                 draft.fill(true);
+                self.covers.reset();
             }
             if button(ui, "Снять все", 124., false).clicked() {
                 draft.fill(false);
+                self.covers.reset();
             }
             let count = draft.iter().filter(|checked| **checked).count();
             ui.add_space(6.);
@@ -178,21 +181,32 @@ impl Selection {
         let rows = ((ui.available_height() - 44.) / 39.).floor().max(5.);
         let height = rows * 39. - 2.;
         ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(vec2(width, height), Layout::top_down(Align::Min), |ui| {
-                ui.set_width(width);
-                ui.spacing_mut().item_spacing.y = 2.;
-                ScrollArea::vertical()
-                    .id_salt("episodes")
-                    .max_height(height)
-                    .auto_shrink([false, false])
-                    .show_rows(ui, 37., draft.len(), |ui, range| {
-                        for index in range {
-                            let entry = &list.entries[index];
-                            if episode_row(ui, entry, draft[index]) {
-                                draft[index] = !draft[index];
+            ui.allocate_ui_with_layout(
+                vec2(width - 248., height),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(width - 248.);
+                    ui.spacing_mut().item_spacing.y = 2.;
+                    ScrollArea::vertical()
+                        .id_salt("episodes")
+                        .max_height(height)
+                        .auto_shrink([false, false])
+                        .show_rows(ui, 37., draft.len(), |ui, range| {
+                            for index in range {
+                                let entry = &list.entries[index];
+                                if episode_row(ui, entry, draft[index]) {
+                                    draft[index] = !draft[index];
+                                    if draft[index] {
+                                        self.covers.touch(index);
+                                    }
+                                }
                             }
-                        }
-                    });
+                        });
+                },
+            );
+            ui.vertical(|ui| {
+                ui.set_width(240.);
+                self.covers.draw(ui, list, draft, network);
             });
         });
         let mut decision = Decision::Wait;
@@ -319,7 +333,8 @@ impl App {
                 );
             }
         } else {
-            self.selection.picker(ctx, self.window_icon.clone());
+            self.selection
+                .picker(ctx, &self.network, self.window_icon.clone());
         }
     }
     pub(super) fn resolution_menu(&mut self, ui: &mut Ui, width: f32) {
@@ -350,5 +365,70 @@ impl App {
             self.selection.limit = limits[index];
             self.remember_height(limits[index]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires SONORA_TEST_EXE and SONORA_TEST_LIST"]
+    fn checks_entire_row_and_applies_only_the_draft() -> anyhow::Result<()> {
+        let ctx = Context::default();
+        Appearance::default().apply(&ctx, true);
+        let catalog = list(&std::env::var("SONORA_TEST_LIST")?, "", &State::default())?;
+        assert!(catalog.entries.len() >= 3);
+        assert!(!catalog.cover.is_empty());
+        assert!(!catalog.entries[0].cover.is_empty());
+        let mut picker = Selection::default();
+        picker.open(catalog, 720);
+        let mut render = |events: Vec<Event>| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(790., 566.))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                let result = CentralPanel::default()
+                    .frame(Frame::new().inner_margin(Margin::symmetric(14, 8)))
+                    .show(ctx, |ui| picker.content(ui, &Network::default(), true))
+                    .inner;
+                if !matches!(result, Decision::Wait) {
+                    picker.finish(result);
+                }
+            });
+        };
+        render(vec![]);
+        render(vec![]);
+        for pos in [
+            pos2(205., 62.),
+            pos2(33., 102.),
+            pos2(370., 182.),
+            pos2(715., 539.),
+        ] {
+            for pressed in [true, false] {
+                render(vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]);
+            }
+        }
+        assert!(!picker.is_open());
+        assert_eq!(
+            picker
+                .selected()
+                .map(|episode| episode.number)
+                .collect::<Vec<_>>(),
+            [1, 3]
+        );
+        picker.draft = Some(vec![true; picker.checked.len()]);
+        picker.finish(Decision::Cancel);
+        assert_eq!(picker.selected().count(), 2);
+        Ok(())
     }
 }
