@@ -1,4 +1,4 @@
-use super::{bin, media::convert, Device, State, Task, MODELS};
+use super::{bin, media::convert, Device, ExportOptions, State, MODELS};
 use anyhow::{ensure, Context, Result};
 use std::{
     fs,
@@ -39,7 +39,7 @@ pub(super) fn render(items: &[Segment], timestamps: bool) -> String {
 pub(super) fn speech(
     source: &Path,
     workspace: &Path,
-    task: &Task,
+    task: &ExportOptions,
     state: &State,
 ) -> Result<Vec<Segment>> {
     let wave = workspace.join("voice.wav");
@@ -151,7 +151,7 @@ fn audible(path: &Path, start: u64, end: u64) -> Result<bool> {
 
 fn run(
     workspace: &Path,
-    task: &Task,
+    task: &ExportOptions,
     state: &State,
     seconds: u64,
     gpu: bool,

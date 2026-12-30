@@ -1,5 +1,5 @@
 //! YouTube list discovery and sequential export. Never persist signed media URLs.
-use super::{download, export, inspect, lookup, State, Task, VIDEO};
+use super::{download, export, inspect, lookup, ExportOptions, Source, State, VIDEO};
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -99,10 +99,16 @@ impl Episode {
         };
         format!("{:03} - {title}", self.number)
     }
-    fn save(&self, mut task: Task, limit: u32, state: &State) -> Result<Vec<PathBuf>> {
+    fn save(
+        &self,
+        mut task: ExportOptions,
+        proxy: &str,
+        limit: u32,
+        state: &State,
+    ) -> Result<Vec<PathBuf>> {
         let info = inspect(
             &format!("https://www.youtube.com/watch?v={}", self.id),
-            &task.proxy,
+            proxy,
             false,
             state,
         )?;
@@ -115,19 +121,23 @@ impl Episode {
         } else {
             0
         };
-        task.parts = choices
-            .get(index)
-            .context("Нет доступной дорожки")?
-            .1
-            .clone();
+        let parts = &choices.get(index).context("Нет доступной дорожки")?.1;
         task.name = self.filename(&task.name);
-        task.info = Some(info);
-        export(task, state.clone())
+        export(
+            Source::Remote {
+                info: &info,
+                parts,
+                proxy,
+            },
+            &task,
+            state,
+        )
     }
 }
 pub fn batch(
     episodes: Vec<Episode>,
-    task: Task,
+    task: ExportOptions,
+    proxy: &str,
     limit: u32,
     mut state: State,
 ) -> Result<BatchResult> {
@@ -141,14 +151,14 @@ pub fn batch(
         state.check()?;
         state.prefix = format!("{}/{}   ", index + 1, episodes.len());
         state.set("Получаю форматы…", -1.);
-        match episode.save(task.clone(), limit, &state) {
+        match episode.save(task.clone(), proxy, limit, &state) {
             Ok(files) => {
                 result.completed += 1;
                 result.files.extend(files);
             }
             Err(error) => {
                 state.check()?;
-                let reason = if task.proxy.is_empty() {
+                let reason = if proxy.is_empty() {
                     error.to_string()
                 } else {
                     "Проверьте доступность видео и прокси".into()

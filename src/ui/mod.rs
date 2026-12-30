@@ -350,27 +350,36 @@ impl App {
             self.err = "Проверьте настройки прокси".into();
             return;
         };
-        let task = Task {
+        let local = self.local.clone();
+        let info = self.info.clone();
+        let task = ExportOptions {
             speech: self.speech,
-            info: self.info.clone(),
-            local: self.local.clone(),
-            parts,
             formats,
             name,
             folder: self.folder.clone(),
             lang: self.lang,
             model: self.model,
             translate: self.translate,
-            proxy,
         };
         let episodes: Vec<_> = self.selection.selected().cloned().collect();
         let limit = self.selection.limit;
         let state = self.state.clone();
         self.job = Some(self.desktop.wrap(self.state.clone(), self.notify, move || {
             if episodes.is_empty() {
-                export(task, state).map(Output::Saved)
+                let source = if let Some(path) = &local {
+                    Source::Local(path)
+                } else {
+                    Source::Remote {
+                        info: info
+                            .as_deref()
+                            .ok_or_else(|| anyhow::anyhow!("Получите список форматов"))?,
+                        parts: &parts,
+                        proxy: &proxy,
+                    }
+                };
+                export(source, &task, &state).map(Output::Saved)
             } else {
-                batch(episodes, task, limit, state).map(Output::Batch)
+                batch(episodes, task, &proxy, limit, state).map(Output::Batch)
             }
         }));
     }

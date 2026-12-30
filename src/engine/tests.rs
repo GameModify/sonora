@@ -1,5 +1,7 @@
 //! Optional offline integration check using a generated clip.
 use super::*;
+use anyhow::Context;
+use std::fs;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 
@@ -30,21 +32,17 @@ fn exports_requested_formats_without_overwriting() -> Result<()> {
         .arg(&clip)
         .status()?;
     ensure!(status.success(), "Fixture creation failed");
-    let task = || Task {
+    let task = ExportOptions {
         speech: SpeechOptions::default(),
-        info: None,
-        parts: vec![],
-        local: Some(clip.clone()),
         folder: folder.to_owned(),
         name: "Проверка.mp3".into(),
         formats: vec!["MKV".into(), "MP3".into()],
         lang: 0,
         model: 1,
         translate: false,
-        proxy: String::new(),
     };
     fs::write(folder.join("Проверка.mp3"), b"keep")?;
-    let outputs = export(task(), State::default())?;
+    let outputs = export(Source::Local(&clip), &task, &State::default())?;
     assert_eq!(
         outputs,
         vec![
@@ -65,25 +63,21 @@ fn exports_nonconsecutive_episodes() -> Result<()> {
     let playlist = list(&std::env::var("SONORA_TEST_LIST")?, "", &state)?;
     ensure!(playlist.entries.len() >= 3, "Expected at least three items");
     let workspace = tempfile::tempdir()?;
-    let task = Task {
+    let task = ExportOptions {
         speech: SpeechOptions::default(),
-        info: None,
-        parts: vec![],
-        local: None,
         folder: workspace.path().to_owned(),
         name: "Sample".into(),
         formats: vec!["MP4".into()],
         lang: 0,
         model: 0,
         translate: false,
-        proxy: String::new(),
     };
     let episodes = vec![playlist.entries[0].clone(), playlist.entries[2].clone()];
     let names: Vec<_> = episodes
         .iter()
         .map(|episode| format!("{}.mp4", episode.filename("Sample")))
         .collect();
-    let result = batch(episodes, task, 720, state)?;
+    let result = batch(episodes, task, "", 720, state)?;
     ensure!(result.failed.is_empty(), "{:?}", result.failed);
     assert_eq!(result.completed, 2);
     let dimensions = regex::Regex::new(r"\b\d{2,5}x(\d{2,5})\b")?;
