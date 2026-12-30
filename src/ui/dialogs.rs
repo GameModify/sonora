@@ -133,6 +133,22 @@ pub(super) fn close_button(ui: &mut Ui, center: Pos2) -> bool {
     }
     response.clicked()
 }
+fn action_label(ui: &Ui, caption: &str, font: FontId, color: Color32) -> Arc<Galley> {
+    if caption != "Tahoma" {
+        return ui.painter().layout_no_wrap(caption.to_owned(), font, color);
+    }
+    // Keep the Ta pair legible in both the regular and selected weights.
+    let mut job = text::LayoutJob::default();
+    let format = TextFormat {
+        font_id: font,
+        color,
+        extra_letter_spacing: 0.45,
+        ..Default::default()
+    };
+    job.append("T", 0., format.clone());
+    job.append("ahoma", 0.7, format);
+    ui.painter().layout_job(job)
+}
 fn action(
     ui: &mut Ui,
     origin: Pos2,
@@ -180,17 +196,14 @@ fn action(
         ),
         StrokeKind::Inside,
     );
-    ui.painter().text(
-        area.center(),
-        Align2::CENTER_CENTER,
-        caption,
-        if primary {
-            heading(size(ui).min(17.))
-        } else {
-            FontId::proportional(size(ui).min(17.))
-        },
-        text,
-    );
+    let font = if primary {
+        heading(size(ui).min(17.))
+    } else {
+        FontId::proportional(size(ui).min(17.))
+    };
+    let label = action_label(ui, caption, font, text);
+    ui.painter()
+        .galley(area.center() - label.size() * 0.5, label, text);
     enabled && response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 fn font_slider(ui: &mut Ui, origin: Pos2, value: &mut u8) {
@@ -1081,6 +1094,30 @@ mod tests {
         assert!(app.dialog == Dialog::Closed);
         assert_eq!(app.model, 1);
         assert!(!app.translate);
+    }
+    #[test]
+    fn tahoma_caption_keeps_a_gap_and_fits_the_font_button() {
+        for font in 0..appearance::FONTS.len() {
+            let ctx = Context::default();
+            Appearance {
+                font,
+                ..Appearance::default()
+            }
+            .apply(&ctx, true);
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    for size in [14., 17.] {
+                        for face in [FontId::proportional(size), heading(size)] {
+                            let text = action_label(ui, "Tahoma", face, INK);
+                            let glyphs = &text.rows[0].glyphs;
+                            assert_eq!(text.text(), "Tahoma");
+                            assert!(glyphs[1].pos.x >= glyphs[0].size().x);
+                            assert!(text.size().x < 132.);
+                        }
+                    }
+                });
+            });
+        }
     }
     #[test]
     fn options_preview_is_reversible() {
