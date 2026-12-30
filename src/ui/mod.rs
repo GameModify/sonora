@@ -404,10 +404,12 @@ impl eframe::App for App {
                 ui.scope(|ui| {
                     let excess = (size(ui) - 16.).max(0.);
                     ui.spacing_mut().item_spacing.y = 10. - excess * 0.25;
-                    if matches!(
-                        self.dialog,
-                        Dialog::Network | Dialog::Speech | Dialog::Options
-                    ) {
+                    if self.selection.is_open()
+                        || matches!(
+                            self.dialog,
+                            Dialog::Network | Dialog::Speech | Dialog::Options
+                        )
+                    {
                         ui.ctx().memory_mut(|memory| {
                             memory.set_modal_layer(LayerId::new(
                                 Order::Foreground,

@@ -7,6 +7,7 @@ pub(super) struct Selection {
     checked: Vec<bool>,
     draft: Option<Vec<bool>>,
     pub limit: u32,
+    shown: bool,
 }
 impl Selection {
     pub fn open(&mut self, catalog: Playlist, limit: u32) {
@@ -54,72 +55,235 @@ impl Selection {
             });
         });
     }
-    fn picker(&mut self, ctx: &Context) {
-        let (Some(list), Some(draft)) = (&self.catalog, &mut self.draft) else {
+    pub fn is_open(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    fn picker(&mut self, ctx: &Context, icon: Arc<IconData>) {
+        if !self.is_open() {
+            self.shown = false;
             return;
-        };
-        let mut accept = false;
-        let mut cancel = false;
-        let response = Modal::new(Id::new("pick-videos")).show(ctx, |ui| {
-            ui.set_width(590.);
-            ui.add(Label::new(RichText::new(&list.title).size(19.).strong()).truncate())
-                .on_hover_text(&list.title);
-            let count = draft.iter().filter(|checked| **checked).count();
-            ui.horizontal(|ui| {
-                ui.label(format!("Выбрано {count} из {}", draft.len()));
-                if ui.link("Выбрать все").clicked() {
-                    draft.fill(true);
+        }
+        let size = vec2(660., 566.);
+        let mut action = Decision::Wait;
+        if ctx.embed_viewports() {
+            let mut open = true;
+            Window::new("Выбор видео")
+                .open(&mut open)
+                .resizable(false)
+                .collapsible(false)
+                .default_size(size)
+                .show(ctx, |ui| {
+                    ui.set_min_size(size - vec2(28., 24.));
+                    action = self.content(ui, false);
+                });
+            if !open {
+                action = Decision::Cancel;
+            }
+        } else {
+            let mut builder = ViewportBuilder::default()
+                .with_icon(icon)
+                .with_title("Выбор видео")
+                .with_inner_size(size)
+                .with_resizable(false)
+                .with_decorations(false)
+                .with_taskbar(false)
+                .with_visible(self.shown);
+            if !self.shown {
+                if let Some(parent) = ctx.input(|input| input.viewport().inner_rect) {
+                    builder = builder.with_position(parent.center() - size * 0.5);
                 }
-                if ui.link("Снять все").clicked() {
-                    draft.fill(false);
-                }
-            });
-            ui.separator();
-            ScrollArea::vertical()
-                .max_height(310.)
-                .auto_shrink([false, false])
-                .show_rows(ui, 30., draft.len(), |ui, range| {
-                    for index in range {
-                        let episode = &list.entries[index];
-                        ui.push_id(index, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.checkbox(&mut draft[index], format!("{:03}", episode.number));
-                                let title = ui
-                                    .add(
-                                        Label::new(&episode.title).truncate().sense(Sense::click()),
-                                    )
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text(&episode.title);
-                                if title.clicked() {
-                                    draft[index] = !draft[index];
-                                }
-                            })
-                        });
+                self.shown = true;
+                ctx.request_repaint_of(ViewportId::ROOT);
+            }
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("playlist-picker"),
+                builder,
+                |child, _| {
+                    CentralPanel::default()
+                        .frame(
+                            Frame::new()
+                                .fill(WHITE)
+                                .inner_margin(Margin::symmetric(14, 8)),
+                        )
+                        .show(child, |ui| action = self.content(ui, true));
+                    if child.input(|input| {
+                        input.viewport().close_requested() || input.key_pressed(Key::Escape)
+                    }) {
+                        action = Decision::Cancel;
                     }
-                });
-            ui.separator();
-            ui.horizontal(|ui| {
-                cancel = button(ui, "Отмена", 115., false).clicked();
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    accept = ui
-                        .add_enabled_ui(count > 0, |ui| button(ui, "Применить", 155., true))
-                        .inner
-                        .clicked();
-                });
-            });
-        });
-        if accept && draft.iter().any(|checked| *checked) {
-            self.checked = draft.clone();
-            self.draft = None;
-        } else if cancel || response.should_close() {
+                },
+            );
+        }
+        if !matches!(action, Decision::Wait) {
+            self.finish(action);
+            ctx.request_repaint_of(ViewportId::ROOT);
+        }
+    }
+
+    fn finish(&mut self, action: Decision) {
+        self.shown = false;
+        if matches!(action, Decision::Accept) {
+            if let Some(checked) = self.draft.take() {
+                self.checked = checked;
+            }
+        } else {
             self.draft = None;
             if !self.checked.iter().any(|checked| *checked) {
                 *self = Self::default();
             }
         }
     }
+
+    fn content(&mut self, ui: &mut Ui, native: bool) -> Decision {
+        let (Some(list), Some(draft)) = (&self.catalog, &mut self.draft) else {
+            return Decision::Cancel;
+        };
+        ui.spacing_mut().item_spacing = vec2(8., 4.);
+        let width = ui.available_width();
+        let (head, drag) = ui.allocate_exact_size(vec2(width - 40., 32.), Sense::drag());
+        if native {
+            if drag.is_pointer_button_down_on() && ui.input(|input| input.pointer.primary_pressed())
+            {
+                ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+            }
+            drag.on_hover_cursor(CursorIcon::Grab)
+                .on_hover_text(&list.title);
+        }
+        let title = ui.painter().layout(
+            list.title.clone(),
+            FontId::new(18., FontFamily::Name("semi".into())),
+            INK,
+            f32::INFINITY,
+        );
+        ui.painter().with_clip_rect(head).galley(
+            head.left_center() - vec2(0., title.size().y / 2.),
+            title,
+            INK,
+        );
+        if dialogs::close_button(ui, head.right_center() + vec2(24., 0.)) {
+            return Decision::Cancel;
+        }
+        ui.horizontal(|ui| {
+            if button(ui, "Выбрать все", 144., true).clicked() {
+                draft.fill(true);
+            }
+            if button(ui, "Снять все", 124., false).clicked() {
+                draft.fill(false);
+            }
+            let count = draft.iter().filter(|checked| **checked).count();
+            ui.add_space(6.);
+            ui.label(RichText::new(format!("Выбрано {count} из {}", draft.len())).color(MUTED));
+        });
+        let rows = ((ui.available_height() - 44.) / 39.).floor().max(5.);
+        let height = rows * 39. - 2.;
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(vec2(width, height), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.y = 2.;
+                ScrollArea::vertical()
+                    .id_salt("episodes")
+                    .max_height(height)
+                    .auto_shrink([false, false])
+                    .show_rows(ui, 37., draft.len(), |ui, range| {
+                        for index in range {
+                            let entry = &list.entries[index];
+                            if episode_row(ui, entry, draft[index]) {
+                                draft[index] = !draft[index];
+                            }
+                        }
+                    });
+            });
+        });
+        let mut decision = Decision::Wait;
+        ui.add_space((ui.available_height() - 37.).max(0.));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let enabled = draft.iter().any(|checked| *checked);
+            if ui
+                .add_enabled_ui(enabled, |ui| button(ui, "Применить", 146., true))
+                .inner
+                .clicked()
+            {
+                decision = Decision::Accept;
+            }
+            if button(ui, "Отмена", 113., false).clicked() {
+                decision = Decision::Cancel;
+            }
+        });
+        decision
+    }
 }
 
+enum Decision {
+    Wait,
+    Accept,
+    Cancel,
+}
+
+fn episode_row(ui: &mut Ui, entry: &Episode, checked: bool) -> bool {
+    let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 37.), Sense::click());
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    response.widget_info(|| {
+        WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), checked, &entry.title)
+    });
+    let painter = ui.painter();
+    let highlight = accent(ui);
+    if response.hovered() || response.has_focus() {
+        painter.rect_filled(row, 7, tint(ui).lerp_to_gamma(highlight, 0.10));
+    } else if checked {
+        painter.rect_filled(row, 7, tint(ui).lerp_to_gamma(WHITE, 0.50));
+    }
+    let center = row.left_center() + vec2(19., 0.);
+    let square = Rect::from_center_size(center, Vec2::splat(23.));
+    painter.rect(
+        square,
+        4,
+        if checked { highlight } else { WHITE },
+        Stroke::new(
+            1.6_f32,
+            if checked || response.hovered() {
+                highlight
+            } else {
+                MUTED
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    if checked {
+        painter.add(Shape::line(
+            vec![
+                center + vec2(-6., 0.),
+                center + vec2(-1.6, 4.4),
+                center + vec2(6.5, -4.5),
+            ],
+            Stroke::new(2.4_f32, WHITE),
+        ));
+    }
+    painter.text(
+        row.left_center() + vec2(55., 0.),
+        Align2::CENTER_CENTER,
+        format!("{:03}", entry.number),
+        FontId::proportional(13.),
+        MUTED,
+    );
+    let mut job = text::LayoutJob::simple_singleline(
+        entry.title.clone(),
+        FontId::proportional(size(ui).clamp(12., 19.)),
+        INK,
+    );
+    job.wrap = epaint::text::TextWrapping::truncate_at_width((row.width() - 88.).max(1.));
+    let title = painter.layout_job(job);
+    let truncated = title.elided;
+    painter.galley(
+        row.left_center() + vec2(78., -title.size().y * 0.5),
+        title,
+        INK,
+    );
+    if truncated {
+        response.clone().on_hover_text(&entry.title);
+    }
+    response.clicked()
+}
 impl App {
     pub(super) fn playlist_dialog(&mut self, ctx: &Context) {
         if let Some(link) = self.selection.mixed.clone() {
@@ -155,7 +319,7 @@ impl App {
                 );
             }
         } else {
-            self.selection.picker(ctx);
+            self.selection.picker(ctx, self.window_icon.clone());
         }
     }
     pub(super) fn resolution_menu(&mut self, ui: &mut Ui, width: f32) {

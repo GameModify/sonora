@@ -113,7 +113,7 @@ fn surface(
             contents(ui, area.min + vec2(22., 0.));
         });
 }
-fn close_button(ui: &mut Ui, center: Pos2) -> bool {
+pub(super) fn close_button(ui: &mut Ui, center: Pos2) -> bool {
     let response = ui
         .interact(
             Rect::from_center_size(center, vec2(30., 30.)),
