@@ -286,14 +286,7 @@ impl eframe::App for App {
                                     .on_hover_text(hint)
                                     .clicked()
                                 {
-                                    self.draft = self.network.clone();
-                                    if self.draft.kind == 0 {
-                                        self.draft.remember = true;
-                                    }
-                                    self.network_error.clear();
-                                    self.preferences.copied = false;
-                                    self.preferences.check = Default::default();
-                                    self.dialog = Dialog::Network;
+                                    self.open_network();
                                 }
                                 if button(
                                     ui,
