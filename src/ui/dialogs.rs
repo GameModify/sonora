@@ -732,7 +732,7 @@ impl App {
                 self.open_speech();
             }
             if ui.ctx().input(|input| {
-                input.pointer.any_click()
+                input.pointer.any_pressed()
                     && input
                         .pointer
                         .interact_pos()
@@ -1037,6 +1037,17 @@ mod tests {
         render(&context, &mut app, button(end, false));
         assert_eq!(bounds().min, initial.min + (end - start));
         click(&context, &mut app, pos2(715., 162.));
+        assert!(app.dialog == Dialog::Closed);
+    }
+    #[test]
+    fn help_ignores_opening_release_and_closes_on_next_outside_press() {
+        let (context, mut app) = setup();
+        let outside = pos2(740., 510.);
+        render(&context, &mut app, button(outside, true));
+        app.dialog = Dialog::Help;
+        render(&context, &mut app, button(outside, false));
+        assert!(app.dialog == Dialog::Help);
+        render(&context, &mut app, button(outside, true));
         assert!(app.dialog == Dialog::Closed);
     }
     #[test]
