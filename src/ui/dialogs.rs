@@ -332,13 +332,28 @@ fn switch(ui: &mut Ui, origin: Pos2, caption: &str, value: &mut bool) {
     );
     ui.painter()
         .circle_filled(center + vec2(-9. + 18. * amount, 0.), 8., WHITE);
-    ui.painter().text(
-        area.left_center(),
-        Align2::LEFT_CENTER,
-        caption,
-        TextStyle::Body.resolve(ui.style()),
-        INK,
-    );
+    let mut font = TextStyle::Body.resolve(ui.style());
+    let available = area.width() - 56.;
+    loop {
+        let format = TextFormat {
+            font_id: font.clone(),
+            color: INK,
+            extra_letter_spacing: 0.35,
+            ..Default::default()
+        };
+        let mut job = eframe::egui::text::LayoutJob::default();
+        job.append(caption, 0., format);
+        let text = ui.painter().layout_job(job);
+        if text.size().x <= available || font.size <= 10. {
+            ui.painter().galley(
+                area.left_center() - vec2(0., text.size().y * 0.5),
+                text,
+                INK,
+            );
+            break;
+        }
+        font.size -= 0.5;
+    }
 }
 
 impl Preferences {
@@ -440,7 +455,7 @@ impl Preferences {
         switch(
             ui,
             origin + vec2(0., 297.),
-            "Таймкоды в TXT и переводе",
+            "Добавлять таймкоды в TXT и перевод",
             &mut self.speech.timestamps,
         );
         switch(
