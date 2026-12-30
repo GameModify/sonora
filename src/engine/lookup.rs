@@ -16,6 +16,7 @@ pub fn worker() -> Result<()> {
     let (failed, poster, payload) = match download::fetch(
         request["url"].as_str().context("URL")?,
         request["proxy"].as_str().context("Proxy")?,
+        request["playlist"] == true,
         request["poster"] == true,
     ) {
         Ok((poster, payload)) => (false, poster, payload),
@@ -33,10 +34,11 @@ pub fn worker() -> Result<()> {
 pub(super) fn query(
     url: &str,
     proxy: &str,
+    playlist: bool,
     poster: bool,
     state: &State,
 ) -> Result<(Vec<u8>, Vec<u8>)> {
-    let request = json!({"url":url,"proxy":proxy,"poster":poster});
+    let request = json!({"url":url,"proxy":proxy,"playlist":playlist,"poster":poster});
     let executable = std::env::current_exe()?;
     #[cfg(test)]
     let executable = std::env::var_os("SONORA_TEST_EXE")

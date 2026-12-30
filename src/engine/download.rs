@@ -199,14 +199,46 @@ pub(super) fn address(source_url: &str) -> Result<url::Url> {
     }
     Ok(address)
 }
-pub(super) fn fetch(source_url: &str, proxy: &str, with_poster: bool) -> Result<(Vec<u8>, String)> {
+pub(super) fn fetch(
+    source_url: &str,
+    proxy: &str,
+    playlist: bool,
+    with_poster: bool,
+) -> Result<(Vec<u8>, String)> {
     let address = address(source_url)?;
     Python::with_gil(|py| -> Result<_> {
         let downloader = engine(py, proxy, None)?;
         let params = downloader.getattr("params")?;
         params.set_item("socket_timeout", 10)?;
         params.set_item("extractor_retries", 1)?;
+        if playlist {
+            params.set_item("noplaylist", false)?;
+            params.del_item("playlistend")?;
+            params.set_item("extract_flat", "in_playlist")?;
+            params.set_item("playlist_items", "1:1001")?;
+            params.set_item("ignoreerrors", true)?;
+        }
         let info = downloader.call_method1("extract_info", (address.as_str(), false))?;
+        if playlist {
+            let entries = info
+                .get_item("entries")
+                .context("Не удалось получить плейлист YouTube")?;
+            let mut videos = Vec::new();
+            for entry in entries.try_iter()? {
+                let entry = entry?;
+                let id = text(&entry, "id");
+                videos.push(json!({
+                    "id": id,
+                    "title": text(&entry,"title"),
+                    "live": text(&entry,"live_status"),
+                    "availability": text(&entry,"availability")
+                }));
+            }
+            return Ok((
+                vec![],
+                json!({"title":text(&info,"title"),"entries":videos}).to_string(),
+            ));
+        }
         ensure!(
             !info
                 .get_item("is_live")
@@ -252,7 +284,7 @@ pub(super) fn fetch(source_url: &str, proxy: &str, with_poster: bool) -> Result<
     })
 }
 pub fn inspect(source_url: &str, proxy: &str, poster: bool, state: &State) -> Result<Arc<Info>> {
-    let (poster, body) = super::lookup::query(source_url, proxy, poster, state)?;
+    let (poster, body) = super::lookup::query(source_url, proxy, false, poster, state)?;
     Python::with_gil(|py| -> Result<_> {
         runtime(py)?;
         let info = py

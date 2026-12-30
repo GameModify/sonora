@@ -59,6 +59,55 @@ fn exports_requested_formats_without_overwriting() -> Result<()> {
 }
 
 #[test]
+#[ignore = "requires SONORA_TEST_EXE and a public YouTube playlist in SONORA_TEST_LIST"]
+fn exports_nonconsecutive_episodes() -> Result<()> {
+    let state = State::default();
+    let playlist = list(&std::env::var("SONORA_TEST_LIST")?, "", &state)?;
+    ensure!(playlist.entries.len() >= 3, "Expected at least three items");
+    let workspace = tempfile::tempdir()?;
+    let task = Task {
+        speech: SpeechOptions::default(),
+        info: None,
+        parts: vec![],
+        local: None,
+        folder: workspace.path().to_owned(),
+        name: "Sample".into(),
+        formats: vec!["MP4".into()],
+        lang: 0,
+        model: 0,
+        translate: false,
+        proxy: String::new(),
+    };
+    let episodes = vec![playlist.entries[0].clone(), playlist.entries[2].clone()];
+    let names: Vec<_> = episodes
+        .iter()
+        .map(|episode| format!("{}.mp4", episode.filename("Sample")))
+        .collect();
+    let result = batch(episodes, task, 720, state)?;
+    ensure!(result.failed.is_empty(), "{:?}", result.failed);
+    assert_eq!(result.completed, 2);
+    let dimensions = regex::Regex::new(r"\b\d{2,5}x(\d{2,5})\b")?;
+    for (file, name) in result.files.iter().zip(names) {
+        assert_eq!(file.file_name().unwrap().to_string_lossy(), name);
+        let probe = Command::new(bin().join("ffmpeg.exe"))
+            .creation_flags(0x08000000)
+            .arg("-i")
+            .arg(file)
+            .output()?;
+        let description = String::from_utf8_lossy(&probe.stderr);
+        ensure!(
+            description.contains("Audio:") && description.contains("Video:"),
+            "Incomplete output"
+        );
+        let height =
+            dimensions.captures(&description).context("No dimensions")?[1].parse::<u32>()?;
+        println!("{name}: {height}p");
+        assert!(height <= 720);
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires SONORA_TEST_EXE with bundled yt-dlp"]
 fn cancels_unresponsive_format_request() -> Result<()> {
     use std::{

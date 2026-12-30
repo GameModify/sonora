@@ -140,7 +140,9 @@ impl Desktop {
                 } else {
                     match &result {
                         Ok(Output::Saved(_)) => Event::Done(notify),
-                        Ok(Output::Loaded(_)) => Event::Clear,
+                        Ok(Output::Batch(result)) if !result.failed.is_empty() => Event::Failed,
+                        Ok(Output::Batch(_)) => Event::Done(notify),
+                        Ok(Output::Playlist(_) | Output::Loaded(_)) => Event::Clear,
                         Err(_) => Event::Failed,
                     }
                 };

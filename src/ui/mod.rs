@@ -1,6 +1,7 @@
 mod appearance;
 mod desktop;
 mod panel;
+mod playlist;
 use appearance::{accent, size, tint, Appearance};
 use std::time::Instant;
 mod vault;
@@ -33,6 +34,8 @@ enum Mode {
     Transcript,
 }
 enum Output {
+    Playlist(Playlist),
+    Batch(BatchResult),
     Loaded(Arc<Info>),
     Saved(Vec<PathBuf>),
 }
@@ -56,6 +59,7 @@ pub struct App {
     quality: usize,
     remember: bool,
     preferred: u32,
+    selection: playlist::Selection,
     extra: bool,
     txt: bool,
     lang: usize,
@@ -200,6 +204,7 @@ impl App {
             quality: 0,
             remember: false,
             preferred: 0,
+            selection: Default::default(),
             extra: false,
             txt: false,
             lang: 0,
@@ -223,6 +228,7 @@ impl App {
     }
     fn reset(&mut self) {
         self.desktop.clear();
+        self.selection = Default::default();
         self.local = None;
         self.info = None;
         self.poster = None;
@@ -236,6 +242,13 @@ impl App {
         }
         let url = self.url.trim().to_owned();
         self.reset();
+        match playlist_link(&url) {
+            Some((link, true)) => self.selection.mixed = Some(link),
+            Some((link, false)) => self.lookup(link, true),
+            None => self.lookup(url, false),
+        }
+    }
+    fn lookup(&mut self, url: String, playlist: bool) {
         let Ok(proxy) = self.network.value() else {
             self.err = "Проверьте настройки прокси".into();
             return;
@@ -243,10 +256,21 @@ impl App {
         self.state = State::default();
         self.started = Instant::now();
         self.desktop.watch(&mut self.state);
+        self.state.set(
+            if playlist {
+                "Получаю список видео…"
+            } else {
+                "Получаю доступные форматы…"
+            },
+            -1.,
+        );
         let state = self.state.clone();
-        self.state.set("Получаю доступные форматы…", -1.);
         self.job = Some(self.desktop.wrap(self.state.clone(), self.notify, move || {
-            inspect(&url, &proxy, true, &state).map(Output::Loaded)
+            if playlist {
+                list(&url, &proxy, &state).map(Output::Playlist)
+            } else {
+                inspect(&url, &proxy, true, &state).map(Output::Loaded)
+            }
         }));
     }
     fn update_job(&mut self, context: &Context) {
@@ -271,6 +295,26 @@ impl App {
                     self.info = Some(metadata);
                     self.status.clear();
                     self.restore_quality();
+                }
+                Ok(Output::Playlist(catalog)) => {
+                    self.selection.open(catalog, self.preferred);
+                    self.status.clear();
+                }
+                Ok(Output::Batch(result)) => {
+                    self.preview = None;
+                    self.status = format!(
+                        "Готово видео: {}   Файлов: {}",
+                        result.completed,
+                        result.files.len()
+                    );
+                    if !result.failed.is_empty() {
+                        self.err = format!(
+                            "Готово: {}   Пропущено: {}\n{}",
+                            result.completed,
+                            result.failed.len(),
+                            result.failed.join("\n")
+                        );
+                    }
                 }
                 Ok(Output::Saved(files)) => {
                     self.preview = None;
@@ -318,9 +362,15 @@ impl App {
             translate: self.translate,
             proxy,
         };
+        let episodes: Vec<_> = self.selection.selected().cloned().collect();
+        let limit = self.selection.limit;
         let state = self.state.clone();
         self.job = Some(self.desktop.wrap(self.state.clone(), self.notify, move || {
-            export(task, state).map(Output::Saved)
+            if episodes.is_empty() {
+                export(task, state).map(Output::Saved)
+            } else {
+                batch(episodes, task, limit, state).map(Output::Batch)
+            }
         }));
     }
 }
@@ -377,7 +427,7 @@ impl eframe::App for App {
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add_enabled_ui(!busy, |ui| {
-                                let network_caption = if self.blocked || self.job.is_some() {
+                                let network_caption = if self.blocked {
                                     "Проверьте сеть"
                                 } else {
                                     ["Сеть", "SOCKS5", "HTTP", "HTTPS"][self.network.kind]
@@ -489,9 +539,11 @@ impl eframe::App for App {
                                 if !notice.is_empty() {
                                     ui.add(
                                         Label::new(
-                                            RichText::new(notice)
-                                                .size(if busy { 14. } else { 15. })
-                                                .color(color),
+                                            RichText::new(
+                                                notice.lines().next().unwrap_or_default(),
+                                            )
+                                            .size(if busy { 14. } else { 15. })
+                                            .color(color),
                                         )
                                         .truncate(),
                                     )
@@ -517,7 +569,10 @@ impl eframe::App for App {
                                 }
                             } else if ui
                                 .add_enabled_ui(
-                                    self.local.is_some() || (!self.blocked && !parts.is_empty()),
+                                    self.local.is_some()
+                                        || (!self.blocked
+                                            && (!parts.is_empty()
+                                                || self.selection.selected().next().is_some())),
                                     |ui| {
                                         button(
                                             ui,
@@ -547,6 +602,7 @@ impl eframe::App for App {
             });
         let before = self.preview_style;
         self.dialogs(context);
+        self.playlist_dialog(context);
         if self.preview_style.theme != before.theme {
             self.update_brand(context, self.preview_style);
         }

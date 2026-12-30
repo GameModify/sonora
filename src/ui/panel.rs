@@ -30,7 +30,9 @@ impl App {
             return;
         }
         if self.remember {
-            if let Some(info) = &self.info {
+            if self.selection.catalog.is_some() {
+                self.remember_height(self.selection.limit);
+            } else if let Some(info) = &self.info {
                 if let Some((_, parts)) = info.options(true, VIDEO[self.video]).get(self.quality) {
                     self.remember_height(info.height(parts));
                 }
@@ -103,36 +105,42 @@ impl App {
                 "Вставьте ссылку и нажмите Enter или откройте файл.".into(),
             )
         };
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(140., 78.), Sense::hover());
-            if let Some(picture) = &self.poster {
-                Image::new(picture).corner_radius(9).paint_at(ui, rect);
-            } else {
-                ui.painter().rect_filled(rect, 10., tint(ui));
-                for (index, height) in [
-                    3., 9., 6., 14., 8., 19., 5., 12., 23., 10., 16., 6., 11., 7., 3.,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let coordinate = rect.left() + 14. + index as f32 * 8.;
-                    let center = rect.center().y;
-                    ui.painter().line_segment(
-                        [
-                            pos2(coordinate, center - height),
-                            pos2(coordinate, center + height),
-                        ],
-                        Stroke::new(3.0_f32, accent(ui).lerp_to_gamma(WHITE, 0.36)),
-                    );
+        if self.selection.catalog.is_some() {
+            self.selection.summary(ui);
+        } else {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(140., 78.), Sense::hover());
+                if let Some(picture) = &self.poster {
+                    Image::new(picture).corner_radius(9).paint_at(ui, rect);
+                } else {
+                    ui.painter().rect_filled(rect, 10., tint(ui));
+                    for (index, height) in [
+                        3., 9., 6., 14., 8., 19., 5., 12., 23., 10., 16., 6., 11., 7., 3.,
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        let coordinate = rect.left() + 14. + index as f32 * 8.;
+                        let center = rect.center().y;
+                        ui.painter().line_segment(
+                            [
+                                pos2(coordinate, center - height),
+                                pos2(coordinate, center + height),
+                            ],
+                            Stroke::new(3.0_f32, accent(ui).lerp_to_gamma(WHITE, 0.36)),
+                        );
+                    }
                 }
-            }
-            ui.vertical(|ui| {
-                ui.add_space(9.);
-                ui.add(Label::new(RichText::new(&title).size(size(ui) + 2.).strong()).truncate())
+                ui.vertical(|ui| {
+                    ui.add_space(9.);
+                    ui.add(
+                        Label::new(RichText::new(&title).size(size(ui) + 2.).strong()).truncate(),
+                    )
                     .on_hover_text(&title);
-                ui.add(Label::new(RichText::new(desc).color(MUTED)).truncate());
+                    ui.add(Label::new(RichText::new(desc).color(MUTED)).truncate());
+                });
             });
-        });
+        }
         ui.horizontal(|ui| {
             for (mode, caption) in [
                 (Mode::Video, "Видео со звуком"),
@@ -184,7 +192,9 @@ impl App {
                     combo(ui, "text", format_width, &mut 0, &["TXT"]);
                 }
             }
-            if let Some(path) = &self.local {
+            if self.selection.catalog.is_some() {
+                self.resolution_menu(ui, width - format_width - 12.);
+            } else if let Some(path) = &self.local {
                 ui.add(
                     Label::new(path.file_name().unwrap_or_default().to_string_lossy()).truncate(),
                 );
@@ -263,7 +273,9 @@ impl App {
         if self.txt || self.mode == Mode::Transcript {
             formats.push("TXT".into());
         }
-        let placeholder = if self.info.is_none() && self.local.is_none() {
+        let placeholder = if self.selection.catalog.is_some() {
+            "По названию каждого видео"
+        } else if self.info.is_none() && self.local.is_none() {
             "Автоматически по названию"
         } else {
             title
@@ -297,6 +309,11 @@ impl App {
             placeholder.to_owned()
         } else {
             self.name.clone()
+        };
+        let name = if let Some(first) = self.selection.selected().next() {
+            first.filename(&self.name)
+        } else {
+            name
         };
         let safe_name = clean(&name);
         let suffixes = extensions(&formats, self.translate && self.lang == 2);

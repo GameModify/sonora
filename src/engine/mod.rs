@@ -3,7 +3,9 @@ mod download;
 mod filename;
 mod lookup;
 mod media;
+mod playlist;
 pub use lookup::worker;
+pub use playlist::{batch, list, playlist_link, BatchResult, Episode, Playlist};
 mod recognition;
 mod runtime;
 #[cfg(test)]
@@ -43,6 +45,7 @@ pub const MODELS: [&str; 3] = ["Tiny", "Base", "Small"];
 pub const VIDEO: [&str; 2] = ["MP4", "MKV"];
 #[derive(Default, Clone)]
 pub struct State {
+    prefix: String,
     pub report: Option<Arc<dyn Fn(f32) + Send + Sync>>,
     pub stop: Arc<AtomicBool>,
     pub progress_state: Arc<Mutex<(String, f32)>>,
@@ -52,7 +55,8 @@ impl State {
         if let Some(report) = &self.report {
             report(progress);
         }
-        *self.progress_state.lock().unwrap() = (message.into(), progress);
+        *self.progress_state.lock().unwrap() =
+            (format!("{}{}", self.prefix, message.into()), progress);
     }
     fn check(&self) -> Result<()> {
         ensure!(!self.stop.load(Ordering::Relaxed), "Остановлено");
@@ -88,6 +92,7 @@ pub fn glossary_path() -> PathBuf {
         .join("Sonora")
         .join("glossary.txt")
 }
+#[derive(Clone)]
 pub struct Task {
     pub speech: SpeechOptions,
     pub info: Option<Arc<Info>>,
